@@ -56,9 +56,18 @@ enum Commands {
 
     static func parse(_ input: String) throws -> Action? {
         guard safe(input) else { throw Failure("Use one line of plain text, up to 500 bytes.") }
-        let text = input.trimmingCharacters(in: .whitespaces)
+        var text = input.trimmingCharacters(in: .whitespaces)
+        for prefix in ["can you ", "could you ", "please "] where text.lowercased().hasPrefix(prefix) {
+            text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+        }
         if text.lowercased().hasPrefix("type ") {
             return .type(String(text.dropFirst(5)))
+        }
+        // Preserve punctuation in literal dictation. Only normalize control phrases.
+        if let last = text.last, ".!?".contains(last) { text.removeLast() }
+        if text.lowercased().hasSuffix(" please") {
+            text.removeLast(7)
+            if text.last == "," { text.removeLast() }
         }
         let words = text.lowercased().split(separator: " ").joined(separator: " ")
         if words == "scroll up" || words == "scroll down" { return .scroll(up: words == "scroll up") }
@@ -70,7 +79,7 @@ enum Commands {
             guard name.count <= 80,
                 name.range(of: #"^[\p{L}\p{N}][\p{L}\p{N} '+&()-]*$"#, options: .regularExpression) != nil,
                 words.range(of: #"\b(and|then|or|except|not)\b"#, options: .regularExpression) == nil
-            else { throw Failure("Use one installed app name, without paths or links.") }
+            else { throw Failure("Try “Open Calculator”. Use one app name without paths or links.") }
             return .launch(name)
         }
         return nil
@@ -112,7 +121,7 @@ enum Desktop {
                 return app
             }
         }
-        throw Failure("No matching app in Applications or Utilities.")
+        throw Failure("Could not find “\(name)”. Try the name shown in Applications or Utilities.")
     }
 
     static func attribute(_ object: AXUIElement, _ name: String) -> CFTypeRef? {

@@ -1,0 +1,41 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: skyfall-nightly
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.repository == 'owainlewis/skyfall'
+    uses: ./.github/workflows/ci.yml
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: skyfall-macos
+      - name: Publish the tested archive as a dated prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          day=$(date -u +%Y-%m-%d)
+          tag="nightly-$day-$GITHUB_RUN_NUMBER"
+          gh release create "$tag" Skyfall-macOS-universal.zip SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Skyfall nightly · $day · build $GITHUB_RUN_NUMBER" \
+            --prerelease --latest=false \
+            --notes "Universal macOS 14+ build from $GITHUB_SHA. Ad hoc signed, without Apple notarization. Download the ZIP and SHA256SUMS together. See the [installation guide](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md#install) for verification, permissions and the source build."

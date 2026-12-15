@@ -61,7 +61,7 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
         item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Skyfall")
         item.button?.target = self
         item.button?.action = #selector(toggle)
-        item.button?.toolTip = "Skyfall  ⌃⌥K"
+        item.button?.toolTip = "Skyfall · Control + Option + K"
         let view = NSHostingView(rootView: Widget(state: state))
         view.safeAreaRegions = []
         view.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
@@ -85,7 +85,9 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func interrupted() {
-        if state.supervised { state.stop() }
+        // A system permission sheet temporarily activates another app.
+        // The controller still rechecks the original target before submission.
+        if state.supervised && !state.preparing { state.stop() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -144,7 +146,9 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
             {
                 shortcuts.append(ref)
             } else {
-                state.shortcutWarning += [" ⌃⌥K", " ⌃⌥Space", " ⌃⌥Esc"][index]
+                state.shortcutWarning +=
+                    [" Control + Option + K", " Control + Option + Space", " Control + Option + Escape"][
+                        index]
             }
         }
     }
@@ -167,41 +171,66 @@ struct Widget: View {
                 Label("Terra · cloud", systemImage: "cloud")
                     .font(.callout).foregroundStyle(.secondary)
                     .help("OpenAI GPT-6.1 Terra for approved window requests only")
-                Button("Stop  ⌃⌥Esc", role: .destructive) { state.stop() }
+                Button("Stop", role: .destructive) { state.stop() }.help("Stop · Control + Option + Escape")
                     .disabled(!state.supervised)
                 Button {
                     state.hide()
                 } label: {
                     Image(systemName: "chevron.down")
-                }.buttonStyle(.plain).accessibilityLabel("Hide Skyfall").help("Hide  ⌃⌥K")
+                }.buttonStyle(.plain).accessibilityLabel("Hide Skyfall").help("Hide · Control + Option + K")
                 Button {
                     NSApp.terminate(nil)
                 } label: {
                     Image(systemName: "power")
                 }.buttonStyle(.plain).accessibilityLabel("Quit Skyfall").help("Quit Skyfall")
             }
-            HStack {
+            HStack(spacing: 12) {
                 Button {
                     state.voice()
                 } label: {
-                    Image(systemName: state.listening ? "checkmark" : "mic.fill")
-                        .font(.headline).foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background((state.listening ? Color.red : .indigo).gradient, in: Circle())
+                    Label(state.talkTitle, systemImage: state.recording ? "checkmark" : "mic.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 130, height: 40)
+                        .background(
+                            (state.recording ? Color.red : .indigo).gradient,
+                            in: RoundedRectangle(cornerRadius: 10)
+                        )
+                        .contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .accessibilityLabel(state.listening ? "Finish voice command" : "Start voice command")
-                    .help("Start or finish speech  ⌃⌥Space")
-                TextField("Try “open Calculator” or “scroll down”", text: $state.input)
+                    .disabled(state.listening && !state.recording)
+                    .accessibilityLabel(state.talkTitle)
+                    .help("Click once to talk, then click Finish. No need to hold.")
+                if !state.shortcutWarning.contains("Option + Space") {
+                    Text("or").foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        ForEach(["Control", "Option", "Space"], id: \.self) { key in
+                            if key != "Control" { Text("+").foregroundStyle(.secondary) }
+                            Text(key).font(.system(size: 13, weight: .medium))
+                                .padding(.horizontal, 9).padding(.vertical, 5)
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }.accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Control plus Option plus Space")
+                }
+                Spacer()
+            }
+            HStack(spacing: 7) {
+                if state.planning || (state.listening && !state.recording) {
+                    ProgressView().controlSize(.small)
+                }
+                if state.recording { Circle().fill(.red).frame(width: 8, height: 8) }
+                Text(verbatim: state.status).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                TextField("Or type a command…", text: $state.input)
                     .textFieldStyle(.plain).font(.title3).focused($typing)
+                    .disabled(state.listening)
                     .onSubmit { state.submit() }
                 Button("Run") { state.submit() }.buttonStyle(.borderedProminent)
                     .disabled(state.input.isEmpty || state.listening)
             }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 10))
-            HStack(spacing: 7) {
-                if state.planning { ProgressView().controlSize(.small) }
-                Text(verbatim: state.status).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if let submission = state.submission {
                 Button("Confirm Enter") { state.enter(submission.id) }.buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
@@ -237,7 +266,8 @@ struct Widget: View {
                 Text(review.request.planner.destination).font(.caption)
             }
             if !state.shortcutWarning.isEmpty {
-                Text("Shortcuts unavailable:" + state.shortcutWarning).foregroundStyle(.orange)
+                Text("Shortcut in use. Use the buttons instead." + state.shortcutWarning).foregroundStyle(
+                    .orange)
             }
         }
         .padding(16).frame(width: 500)

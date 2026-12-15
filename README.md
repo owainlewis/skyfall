@@ -1,29 +1,78 @@
 # Skyfall
 
-A native voice and text command panel for macOS 14+. Apple transcribes speech on your Mac. A small Swift parser handles everyday commands. For visual tasks, Skyfall uses OpenAI GPT-6.1 Terra through Codex. You decide when to share the window and when to act.
+**Control your Mac by voice.** Say “Open Calculator” or “Next tab” and Skyfall acts on your Mac. Ask “Where’s the inspector?” and you can share one window with OpenAI Codex to get help.
 
-<img src="docs/panel.png" width="500" alt="Skyfall command panel with a microphone, Terra indicator, Stop and command field">
+[![CI](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml/badge.svg)](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml)
+[![Nightly](https://github.com/owainlewis/skyfall/actions/workflows/nightly.yml/badge.svg)](https://github.com/owainlewis/skyfall/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-6558dd)](LICENSE)
+
+<img src="docs/panel.png" width="500" alt="The Skyfall Mac widget shows Talk beside the Control, Option and Space keys.">
+
+[Download nightly builds](https://github.com/owainlewis/skyfall/releases) · [Build from source](#install) · [How it works](ARCHITECTURE.md) · [Contribute](CONTRIBUTING.md)
+
+Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://openai.com/index/meet-skydive/) for macOS 14 and later. The menu bar app is written in Swift with no third-party package dependencies.
+
+| What you want | What Skyfall uses | What leaves your Mac |
+| --- | --- | --- |
+| Talk or dictate | Apple’s built-in English speech recognition | No audio |
+| Launch apps, scroll, switch tabs or type | Native Mac controls | No model request |
+| Find and click a control or ask about a window | GPT-6.1 Terra through Codex | Your command and a window image after you approve sharing |
+
+The screen planner is optional. Try your first command without a Codex account, an API key or a separate model download.
+
+## Try it in 30 seconds
+
+1. Click **Talk**. Allow the microphone when macOS asks. Wait for **Listening**.
+2. Say **“Open Calculator”** and click **Finish**. The panel hides when the command runs.
+3. Reopen it with **Control + Option + K** or the waveform in the menu bar. Try typing `open Safari` and press Return.
+
+| Shortcut | Action |
+| --- | --- |
+| <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Space</kbd> | Press together once to talk, then again to finish. No need to hold. |
+| <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>K</kbd> | Show or hide the panel |
+| <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Escape</kbd> | Stop the current request and discard pending work |
+
+On a Mac keyboard, **Control** is marked **⌃** or **ctrl**, and **Option** is marked **⌥** or **alt**. If another app uses the shortcut, use the Talk button.
 
 ## Install
 
-Clone this repo on a Mac with Xcode or Apple Command Line Tools. Use Xcode 26 or matching command line tools for the newer on-device speech engine. In the checkout, build the app.
+### Build from source
+
+Use Xcode 26 or the corresponding Apple Command Line Tools for the newest speech engine. Run the following in Terminal.
 
 ```sh
+git clone https://github.com/owainlewis/skyfall.git
+cd skyfall
 make build
 ```
 
+### Download a nightly build
+
+Choose the most recent [GitHub prerelease](https://github.com/owainlewis/skyfall/releases). Download **Skyfall-macOS-universal.zip** and **SHA256SUMS** from the same build into one folder. Open Terminal there and run `shasum -a 256 -c SHA256SUMS`. Expect `Skyfall-macOS-universal.zip: OK`.
+
+Extract the archive and move **Skyfall.app** to Applications. The universal build contains Apple silicon and Intel executables. Nightlies are experimental and ad hoc signed. They lack Apple notarization, so macOS may block the download. In that case, build from source. Replacing the app can require granting permissions again.
+
 ## Run
+
+From your checkout, run
 
 ```sh
 make run
 ```
 
-This builds, ad hoc signs, verifies and opens `.build/Skyfall.app`. There are no package dependencies. For a stable location, quit the app, copy it to Applications and reopen it there. macOS can require renewed permissions after a rebuild. This is a source distribution with no notarized installer.
+This builds, signs, verifies and opens `.build/Skyfall.app`. Quit with the power button before replacing a running copy.
 
-1. Try typing **open Calculator** and press Return. A successful local command hides the panel.
-2. Focus another app. Click the waveform in the menu bar or press **Control Option K** to reopen Skyfall.
-3. Click the microphone or press **Control Option Space**. Speak one command, then use the same control to finish. Partial words are for feedback only.
-4. Use **Control Option Escape** or Stop to cancel. Escape hides the panel and cancels. Use the power button to quit. If a shortcut is in use, the panel shows a warning.
+## Troubleshooting
+
+| Symptom | Try this |
+| --- | --- |
+| Nothing happens when I press the shortcut | Click the menu bar waveform and choose **Talk**. Check for a shortcut conflict warning. |
+| The mic never starts | Check [Microphone access](#permissions) and installed English (US) speech assets. On older Macs, check Speech Recognition and Dictation. |
+| Skyfall heard the wrong words | Press **Stop** before finishing. Try one short command or type it. Use the exact app name from Applications. |
+| Calculator opens but typing or scrolling fails | Allow Accessibility for the copy you are running. Focus a normal editable field or a scrollable view in the target app. |
+| A screen action stops during approval | Bring the window to the front and keep it still. A popup, caret or animation may invalidate the preview. |
+| Terra is unavailable | Check `codex login status` and [model access](#codex-terra). Ordinary commands still work. |
+
 
 ## Local commands
 
@@ -71,6 +120,8 @@ make test
 
 | Command | Scope |
 | --- | --- |
+| `make check` | Lint, compile, verify the signature and run offline tests |
+| `make package` | Build the universal ZIP and verify the extracted app |
 | `make build` | Build and check the app signature |
 | `make test` | Offline command, speech, approval, cancellation, provider and validation checks |
 | `make benchmark` | Warm command dispatch, with a recording executor |
@@ -87,5 +138,9 @@ Development Mac, Apple silicon, macOS 26, optimized build. On 15 December 2026, 
 On a synthetic 800 × 400 image, Terra proposed the center (600, 100) in 5.08 s cold and 1.82 s warm. The timer ends at validated coordinates. No click is sent.
 
 Three generated “open Calculator” clips took 46, 51 and 272 ms from the last audio buffer to a parsed command. All three launched the app. An additional synthetic “type hello world” sample was misheard and did not match a local command. Speech recognition can make mistakes. Live microphone to visible change and protected desktop automation still need a permissioned manual run.
+
+## Project notes
+
+We studied [Freefall](https://github.com/walidboulanouar/freefall) and [Opensky](https://github.com/saadkamal/opensky) when designing the command router and review flow. Skyfall is an independent implementation and is unaffiliated with OpenAI.
 
 [Architecture](ARCHITECTURE.md) · [Design](docs/design.md) · [Research](docs/research.md) · [MIT license](LICENSE)

@@ -92,6 +92,15 @@ import SwiftUI
     }
 
     static func offline() async throws {
+        for phrase in [
+            "open Calculator!", "Please open Calculator.", "Open Calculator, please.",
+            "Can you open Calculator?", "Launch Calculator",
+        ] {
+            try check(try Commands.parse(phrase) == .launch("Calculator"))
+        }
+        try check(try Commands.parse("please scroll down.") == .scroll(up: false))
+        try check(try Commands.parse("type Hello, please!") == .type("Hello, please!"))
+        try check(try Commands.parse("Please type Hello.") == .type("Hello."))
         try check(try Commands.parse("SCROLL down") == .scroll(up: false))
         try check(try Commands.parse("type Hello  World") == .type("Hello  World"))
         for key in Key.allCases { try check(try Commands.parse(key.rawValue) == .key(key)) }
@@ -122,8 +131,11 @@ import SwiftUI
         state.hidePanel = {}
         let speech = FakeSpeech()
         state.speech = speech
+        try check(state.talkTitle == "Talk")
         state.voice()
+        try check(state.preparing && state.talkTitle == "Starting…")
         try await until { speech.emit != nil }
+        try check(state.talkTitle == "Finish" && state.recording)
         let late = speech.emit
         try check(late != nil)
         late?(.partial("enter"))
@@ -134,7 +146,9 @@ import SwiftUI
         state.voice()
         try await until { speech.emit != nil }
         state.voice()
-        try check(speech.finished)
+        try check(speech.finished && state.talkTitle == "Finishing…")
+        state.voice()
+        try check(state.listening && !state.recording)
         speech.emit?(.final("zoom in"))
         speech.emit?(.final("zoom in"))
         try check(sent == [.scroll(up: true), .key(.zoomIn)])
@@ -161,6 +175,14 @@ import SwiftUI
         state.voice()
         try await until { !state.listening }
         try check(!state.listening && state.status == "Microphone denied")
+        try check(state.talkTitle == "Talk" && !state.preparing)
+        state.input = "open /tmp"
+        state.submit()
+        try check(state.input == "open /tmp" && sent.count == 3)
+        state.input = "open Calculator"
+        state.perform = { _, _, _, done in done(Failure("Launch denied")) }
+        state.submit()
+        try check(state.input == "open Calculator" && state.status == "Launch denied")
         var hidden = false
         state.hidePanel = { hidden = true }
         let id = state.operation
