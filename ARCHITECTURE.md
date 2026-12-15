@@ -1,0 +1,66 @@
+# Skyfall architecture
+
+Skyfall is a native macOS command panel. Three components have deliberately different jobs.
+
+| Job | Implementation | Data leaving Skyfall |
+| --- | --- | --- |
+| Turn speech into text | Apple’s on-device US English speech recognition | Audio goes to the macOS speech framework on this Mac. Skyfall never uploads it. |
+| Match and execute common commands | A Swift parser and native Mac APIs | The destination app receives the requested input. No network request or screenshot is needed. |
+| Find a control or answer a screen question | OpenAI GPT-6.1 Terra through the signed-in Codex CLI | Only after sharing approval, Codex receives the command and one window image. A continuation also includes prior actions. |
+
+Skyfall ships no model weights, installs no inference server and offers no third-party endpoint. The Apple speech recognizer is the only on-device inference. If its language assets are missing, typed commands still work.
+
+## Why split speech from planning?
+
+“Open Calculator” needs a transcript and an exact app-name match. Giving a general-purpose model the screen for that task adds latency and exposes unrelated information. The local parser handles it directly. “Find the inspector button” depends on what is visible, so Skyfall offers a separate, supervised Terra request.
+
+We tried both speech paths with generated “open Calculator” audio. Apple finished in 46, 51 and 272 ms after the final audio buffer. Sending a finished WAV to OpenAI GPT-6.3 Astra through Codex took 4.60 s cold and 2.69 s warm to return a transcript. These were small trials with different timing boundaries. Apple can process audio while the user speaks and keeps it on the Mac. No audio upload path ships in v1.
+
+Recognition is fallible. A separate synthetic “type hello world” sample was misheard. Partial results never trigger input. Users can type when exact spelling matters.
+
+## Request flow
+
+```mermaid
+flowchart TD
+    Mic[Microphone] --> Speech[Apple speech on this Mac]
+    Speech -->|Final transcript after Finish| Router
+    Text[Typed command] --> Router[Controller and Swift parser]
+    Router -->|Supported command| Local[Native action]
+    Local -->|Confirm Enter when needed| Execute[Mac executor]
+    Router -->|Unmatched request| Share{Share this window?}
+    Share -->|Yes| Capture[Capture one window]
+    Capture --> Terra[OpenAI Terra via Codex]
+    Terra --> Validate[Validate one JSON result]
+    Validate -->|Answer or done| Panel[Show result]
+    Validate -->|Click or text| Review{Approve this action?}
+    Review -->|Yes| Verify[Recapture and verify target]
+    Verify -->|Unchanged| Execute
+    Execute -->|Explicit continuation only| Capture
+```
+
+Declining either prompt ends the request. Stop, timeout, failed checks and unexpected input cancel pending work.
+
+## App and input
+
+[Widget.swift](Sources/Skyfall/Widget.swift) hosts a SwiftUI view in a nonactivating AppKit panel. An LSUIElement app provides the menu bar item and Carbon hotkeys. The panel keeps the destination application active and hides before dispatch.
+
+[Controller.swift](Sources/Skyfall/Controller.swift) owns the operation UUID on the main actor. Stop changes the UUID before cancelling timers, audio and outstanding work. Async callbacks must still own the live UUID before they can proceed. Approval is consumed before verification begins. A second click cannot reuse it. The controller watches app activation changes and observed external input. Global keyboard observation depends on macOS permissions.
+
+[LiveSpeech.swift](Sources/Skyfall/LiveSpeech.swift) uses SpeechAnalyzer on supported macOS 26 systems. [Speech.swift](Sources/Skyfall/Speech.swift) requires on-device recognition on the older SFSpeechRecognizer path. The microphone runs for at most 30 seconds. Finish allows six seconds for a final transcript. An early final waits for explicit Finish. The original app must still be active.
+
+[Commands.swift](Sources/Skyfall/Commands.swift) matches complete commands. NSWorkspace opens installed apps by name. Process-directed CGEvents send navigation, scrolling and approved clicks. Accessibility inserts literal text without the clipboard. Input requires an accessible target and rejects detected secure fields. Enter additionally requires approval against the same window and focus, expiring after 15 seconds.
+
+## Screen sharing and execution
+
+1. **Bind the request.** Freeze the front application PID, window ID and Quartz bounds. The share prompt names the destination and expires after 60 seconds. No screenshot exists yet.
+2. **Observe once.** [Screen.swift](Sources/Skyfall/Screen.swift) uses ScreenCaptureKit for that window only. The image omits cursor and shadow. The longest side is at most 1280 pixels. The capture and planning budget is 40 seconds.
+3. **Ask Terra.** [Terra.swift](Sources/Skyfall/Terra.swift) talks to Codex app-server over stdio. The process stays warm, but each request gets a fresh ephemeral, read-only thread. Skyfall disables external servers and tool features, checks the negotiated OpenAI provider, model, sandbox and tool status before sending the image, then rejects unexpected requests or tool items. It accepts one final message from a completed turn and unsubscribes. Codex and its configuration are part of the trust boundary.
+4. **Validate.** [Planner.swift](Sources/Skyfall/Planner.swift) accepts one answer, completion, click or literal insertion. The model cannot launch programs or submit keys. For clicks, both coordinates must be integers from 0 to 999. Convert each to Quartz points with `floor(origin + size * coordinate / 1000)`. This works for Retina scaling and negative display origins.
+5. **Review and recheck.** Show the exact insertion or the marked point. Review lasts 30 seconds. On approval, a second local capture must match the original window, focus and PNG bytes within six seconds. A click also needs a matching Accessibility hit and the approved window must be topmost at that point. The OS can still change between the final check and delivery. A blinking caret or animation can invalidate a legitimate review.
+6. **Continue only by choice.** Approve once ends after dispatch. If the user also authorized another observation, wait 450 ms, verify the same window and compare the new image with the previous SHA-256 digest. Unchanged pixels stop the sequence. The next proposal requires its own approval. Four actions is the maximum.
+
+Skyfall keeps no screenshot files, transcript journal or background screen stream. The current review holds one image in memory. Codex and OpenAI have their own account and retention settings. Stop cannot retract a request or input already delivered.
+
+## Build and checks
+
+SwiftPM describes the executable and XCTest target. Make compiles the same sources with the Apple SDK, creates an ad hoc signed app bundle and runs a standalone version of the offline suite. See the [verification commands and timing boundaries](README.md#verification) and [design notes](docs/design.md).
