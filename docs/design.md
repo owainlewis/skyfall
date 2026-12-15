@@ -38,3 +38,10 @@ A menu bar item opens a small floating panel above other windows. Show a mic, te
 - Publish source, one-command build, run and tests, MIT license, setup, data flow and limitations. Require a passing macOS CI check and review before merge.
 
 Continuous multimodal inference, background control, Windows and Linux, unattended tasks, model downloads and a signed installer are outside v1.
+
+## V1 implementation decisions
+
+- The panel uses a nonactivating NSPanel and orders out before input. Control Option K toggles it, Control Option Space starts or finishes speech, and Control Option Escape stops pending work. English recognition requires on-device support. There is no remote speech fallback.
+- Local Enter needs confirmation against the same window and focus. The visual planner has a narrower action set of one click, one literal insertion, an answer or completion. The model cannot submit keys, launch apps or control the shell.
+- Sharing targets one front window. Coordinates use normalized top-left fractions and native Quartz bounds. An exact second PNG and focus check favors rejecting changing screens over guessing. Each continuation requires explicit approval to send another frame. Stop on unchanged pixels, a target change or four approved actions.
+- SwiftPM describes the project. Make builds the app bundle and offline checks directly with swiftc, including on systems where the SwiftPM driver is unavailable. See [verification and measurements](../README.md#verification) and [the implementation](../ARCHITECTURE.md).

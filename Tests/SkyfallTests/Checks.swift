@@ -1,0 +1,180 @@
+import AppKit
+import SwiftUI
+
+#if SWIFT_PACKAGE
+    import XCTest
+    @testable import Skyfall
+    final class SkyfallTests: XCTestCase {
+        @MainActor func testOffline() async throws { try await Checks.offline() }
+    }
+#else
+    @main enum Runner {
+        @MainActor static func main() async throws {
+            if CommandLine.arguments.contains("benchmark") {
+                try Checks.benchmark()
+                return
+            }
+            if CommandLine.arguments.contains("compatible") {
+                let env = ProcessInfo.processInfo.environment
+                let planner = try Compatible(
+                    endpoint: env["SKYFALL_ENDPOINT"] ?? Compatible.local,
+                    model: env["SKYFALL_MODEL"] ?? Compatible.example)
+                try await Checks.exercise(planner)
+                return
+            }
+            if CommandLine.arguments.contains("terra") {
+                let planner = Terra()
+                defer { planner.close() }
+                try await Checks.exercise(planner)
+                try await Checks.exercise(planner)
+                return
+            }
+            if CommandLine.arguments.contains("voice") {
+                try await Checks.voiceCheck()
+                return
+            }
+            if CommandLine.arguments.contains("smoke") {
+                try await Checks.smoke()
+                return
+            }
+            try await Checks.offline()
+            print("Offline checks passed")
+        }
+    }
+#endif
+
+@MainActor final class FakeSpeech: SpeechInput {
+    var emit: ((SpeechEvent) -> Void)?
+    var denied = false
+    var finished = false
+    func start(_ handler: @escaping (SpeechEvent) -> Void) async throws {
+        if denied { throw Failure("Microphone denied") }
+        emit = handler
+        handler(.ready)
+    }
+    func finish() { finished = true }
+    func cancel() {}
+}
+
+@MainActor enum Checks {
+    static func check(_ value: @autoclosure () throws -> Bool, file: String = #fileID, line: Int = #line)
+        throws
+    {
+        guard try value() else { throw Failure("Check failed at \(file):\(line)") }
+    }
+
+    static func smoke(command: String = "open Calculator") async throws {
+        _ = NSApplication.shared
+        let panel = CommandPanel()
+        let state = Controller()
+        let view = NSHostingView(rootView: Widget(state: state))
+        view.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
+        panel.contentView = view
+        panel.setContentSize(view.fittingSize)
+        panel.makeKeyAndOrderFront(nil)
+        try check(panel.isVisible)
+        panel.orderOut(nil)
+        try check(!panel.isVisible)
+        panel.makeKeyAndOrderFront(nil)
+        try check(panel.isVisible)
+        let height = panel.frame.height
+        state.status = String(repeating: "A longer message for the panel. ", count: 10)
+        try await Task.sleep(for: .milliseconds(150))
+        print("Panel sizes", height, panel.frame.height, view.fittingSize)
+        try check(panel.frame.height > height && panel.frame.width >= 500)
+        panel.orderOut(nil)
+        let action = try Commands.parse(command)!
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            do {
+                try Desktop.perform(action, on: nil) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            } catch { continuation.resume(throwing: error) }
+        }
+        print("Panel hide/reopen and Calculator launch passed")
+    }
+
+    static func rejects(_ work: () throws -> Void) throws {
+        do { try work() } catch { return }
+        throw Failure("Expected rejection")
+    }
+
+    static func offline() async throws {
+        try check(try Commands.parse("SCROLL down") == .scroll(up: false))
+        try check(try Commands.parse("type Hello  World") == .type("Hello  World"))
+        for key in Key.allCases { try check(try Commands.parse(key.rawValue) == .key(key)) }
+        for ignored in [
+            "don't scroll down", "do not open Mail", "enter then tab", "not up", "scroll up and down",
+        ] {
+            try check(try Commands.parse(ignored) == nil)
+        }
+        for blocked in [
+            "open /tmp", "open https://example.org", "open Mail then Safari", "type a\nb", "type a\u{202e}",
+        ] {
+            try rejects { _ = try Commands.parse(blocked) }
+        }
+        let state = Controller()
+        state.front = { nil }
+        var sent: [Action] = []
+        state.perform = { action, _, _, done in
+            sent.append(action)
+            done(nil)
+        }
+        state.input = "scroll up"
+        state.submit()
+        try check(sent == [.scroll(up: true)])
+        state.hidePanel = { [weak state] in state?.stop() }
+        state.input = "zoom out"
+        state.submit()
+        try check(sent.count == 1)
+        state.hidePanel = {}
+        let speech = FakeSpeech()
+        state.speech = speech
+        state.voice()
+        try await until { speech.emit != nil }
+        let late = speech.emit
+        try check(late != nil)
+        late?(.partial("enter"))
+        state.stop()
+        late?(.final("enter"))
+        try check(sent.count == 1)
+        speech.emit = nil
+        state.voice()
+        try await until { speech.emit != nil }
+        state.voice()
+        try check(speech.finished)
+        speech.emit?(.final("zoom in"))
+        speech.emit?(.final("zoom in"))
+        try check(sent == [.scroll(up: true), .key(.zoomIn)])
+        for cancel in [true, false] {
+            speech.emit = nil
+            state.voice()
+            try await until { speech.emit != nil }
+            speech.emit?(.final("scroll down"))
+            try check(sent.count == 2)
+            if cancel { state.stop() } else { state.voice() }
+        }
+        try check(sent.count == 3 && sent.last == .scroll(up: false))
+        try Terra.verifyTools(["data": [JSON]()], disabled: [])
+        let disabled: JSON = ["name": "fixture", "runtimeStatus": "disabled", "tools": JSON()]
+        try Terra.verifyTools(["data": [disabled]], disabled: ["fixture"])
+        try rejects { try Terra.verifyTools(["data": [disabled]], disabled: []) }
+        try rejects {
+            try Terra.verifyTools(
+                ["data": [["name": "fixture", "runtimeStatus": "connected", "tools": JSON()]]],
+                disabled: ["fixture"])
+        }
+        try rejects { try Terra.verifyTools(["data": [JSON](), "nextCursor": "more"], disabled: []) }
+        speech.denied = true
+        state.voice()
+        try await until { !state.listening }
+        try check(!state.listening && state.status == "Microphone denied")
+        var hidden = false
+        state.hidePanel = { hidden = true }
+        let id = state.operation
+        state.hide()
+        try check(hidden && id != state.operation)
+        try await visual()
+        try compatibleChecks()
+    }
+}
