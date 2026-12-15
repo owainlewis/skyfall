@@ -179,28 +179,12 @@ final class Controller: ObservableObject {
     }
 
     let terra = Terra()
-    var planner: Planner?
-    @Published var compatible = UserDefaults.standard.bool(forKey: "compatible") {
-        didSet {
-            stop()
-            UserDefaults.standard.set(compatible, forKey: "compatible")
-        }
-    }
-    @Published var endpoint =
-        ProcessInfo.processInfo.environment["SKYFALL_ENDPOINT"] ?? UserDefaults.standard.string(
-            forKey: "endpoint") ?? Compatible.local
-    @Published var model =
-        ProcessInfo.processInfo.environment["SKYFALL_MODEL"] ?? UserDefaults.standard.string(forKey: "model")
-        ?? Compatible.example
+    let planner: Planner
 
-    func selected() throws -> Planner {
-        if let planner { return planner }
-        guard compatible else { return terra }
-        let server = try Compatible(endpoint: endpoint, model: model)
-        UserDefaults.standard.set(endpoint, forKey: "endpoint")
-        UserDefaults.standard.set(model, forKey: "model")
-        return server
+    init(planner: Planner? = nil) {
+        self.planner = planner ?? terra
     }
+
     var currentWindow: (Target) throws -> Window = Window.current
     var capture: (Window) async throws -> Frame = { try await $0.capture() }
     @Published var sharing: Sharing?
@@ -211,10 +195,9 @@ final class Controller: ObservableObject {
     func offer(_ command: String, target: Target?) throws {
         guard let target else { throw Failure("Choose a window in another app first.") }
         let window = try currentWindow(target)
-        let provider = try selected()
-        sharing = Sharing(id: operation, prompt: command, window: window, planner: provider)
+        sharing = Sharing(id: operation, prompt: command, window: window, planner: planner)
         status =
-            "Send this command and a screenshot of \(target.name)’s front window to \(provider.destination)?"
+            "Send this command and a screenshot of \(target.name)’s front window to \(planner.destination)?"
         timeout(operation, seconds: 60)
     }
 

@@ -9,7 +9,7 @@ SDK := $(CLT)/SDKs/MacOSX.sdk
 endif
 COMPILE = xcrun swiftc -parse-as-library -swift-version 5 -sdk "$(SDK)" -target $(shell uname -m)-apple-macosx14.0 -module-cache-path .build/cache
 
-.PHONY: build run test benchmark terra compatible smoke
+.PHONY: build run test benchmark terra smoke
 build: $(APP)/Contents/MacOS/Skyfall
 $(APP)/Contents/MacOS/Skyfall: $(SRC) Resources/Info.plist Makefile
 	mkdir -p $(APP)/Contents/MacOS
@@ -24,7 +24,7 @@ run: build
 	$(COMPILE) -D CHECKS -O -whole-module-optimization $(SRC) $(TEST) -o $@
 test: .build/checks
 	.build/checks
-benchmark terra compatible smoke: .build/checks
+benchmark terra smoke: .build/checks
 	.build/checks $@
 
 .PHONY: voice

@@ -40,7 +40,7 @@ extension Checks {
             try rejects { _ = try Proposal.decode(bad, bounds: bounds) }
         }
         let fixture = Fixture()
-        let state = Controller()
+        let state = Controller(planner: fixture)
         let target = Target(pid: 42, name: "Example")
         let window = Window(target: target, number: 1, bounds: bounds)
         let front: JSON = [
@@ -58,7 +58,6 @@ extension Checks {
         var data = Data([1])
         var captures = 0
         var sent: [Action] = []
-        state.planner = fixture
         state.front = { target }
         state.currentWindow = { _ in window }
         state.capture = { window in

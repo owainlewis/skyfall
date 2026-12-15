@@ -23,7 +23,6 @@ import Foundation
         process.executableURL = URL(fileURLWithPath: executable)
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
         var environment = ProcessInfo.processInfo.environment
-        environment.removeValue(forKey: "SKYFALL_API_KEY")
         environment["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
         process.environment = environment
         process.arguments = [
@@ -41,6 +40,13 @@ import Foundation
             list.allSatisfy({ $0.name.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil })
         else { throw Failure("Cannot isolate Codex tools. Check codex mcp list.") }
         return Set(list.map(\.name))
+    }
+
+    static func accepts(_ result: JSON) -> Bool {
+        result["model"] as? String == Self.model && result["modelProvider"] as? String == "openai"
+            && result["approvalPolicy"] as? String == "never"
+            && (result["sandbox"] as? JSON)?["type"] as? String == "readOnly"
+            && (result["thread"] as? JSON)?["ephemeral"] as? Bool == true
     }
 
     static func verifyTools(_ result: JSON, disabled: Set<String>) throws {
@@ -117,7 +123,6 @@ import Foundation
         process.standardInput = input
         process.standardError = FileHandle.nullDevice
         var env = ProcessInfo.processInfo.environment
-        env.removeValue(forKey: "SKYFALL_API_KEY")
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:" + (env["PATH"] ?? "/usr/bin:/bin")
         process.environment = env
         try process.run()
@@ -216,10 +221,7 @@ import Foundation
             try send("initialized", [:], notify: true)
             try startThread()
         } else if thread == nil {
-            guard result["model"] as? String == Self.model, result["modelProvider"] as? String == "openai",
-                result["approvalPolicy"] as? String == "never",
-                (result["sandbox"] as? JSON)?["type"] as? String == "readOnly",
-                let details = result["thread"] as? JSON, details["ephemeral"] as? Bool == true,
+            guard Self.accepts(result), let details = result["thread"] as? JSON,
                 let id = details["id"] as? String
             else { throw invalid }
             thread = id

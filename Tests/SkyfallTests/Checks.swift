@@ -14,14 +14,6 @@ import SwiftUI
                 try Checks.benchmark()
                 return
             }
-            if CommandLine.arguments.contains("compatible") {
-                let env = ProcessInfo.processInfo.environment
-                let planner = try Compatible(
-                    endpoint: env["SKYFALL_ENDPOINT"] ?? Compatible.local,
-                    model: env["SKYFALL_MODEL"] ?? Compatible.example)
-                try await Checks.exercise(planner)
-                return
-            }
             if CommandLine.arguments.contains("terra") {
                 let planner = Terra()
                 defer { planner.close() }
@@ -175,6 +167,6 @@ import SwiftUI
         state.hide()
         try check(hidden && id != state.operation)
         try await visual()
-        try compatibleChecks()
+        try terraChecks()
     }
 }

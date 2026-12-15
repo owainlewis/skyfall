@@ -153,7 +153,6 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
 struct Widget: View {
     @ObservedObject var state: Controller
     @FocusState private var typing: Bool
-    @State private var configuring = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -165,19 +164,9 @@ struct Widget: View {
                     .accessibilityHidden(true)
                 Text("Skyfall").font(.headline)
                 Spacer()
-                Picker("Vision", selection: $state.compatible) {
-                    Text("Terra · cloud").tag(false)
-                    Text("Compatible").tag(true)
-                }.labelsHidden().frame(width: 132)
-                if state.compatible {
-                    Button {
-                        configuring.toggle()
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Configure model")
-                    .buttonStyle(.plain).help("Configure model").disabled(state.supervised)
-                }
+                Label("Terra · cloud", systemImage: "cloud")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .help("OpenAI GPT-6.1 Terra for approved window requests only")
                 Button("Stop  ⌃⌥Esc", role: .destructive) { state.stop() }
                     .disabled(!state.supervised)
                 Button {
@@ -190,10 +179,6 @@ struct Widget: View {
                 } label: {
                     Image(systemName: "power")
                 }.buttonStyle(.plain).accessibilityLabel("Quit Skyfall").help("Quit Skyfall")
-            }
-            if configuring && state.compatible && !state.supervised {
-                TextField("Chat completions URL", text: $state.endpoint)
-                TextField("Vision model ID", text: $state.model)
             }
             HStack {
                 Button {

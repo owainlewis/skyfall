@@ -11,6 +11,4 @@
     <key>LSUIElement</key><true/>
     <key>NSMicrophoneUsageDescription</key><string>Listen to a command when you start dictation.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your English command on this Mac.</string>
-    <key>NSLocalNetworkUsageDescription</key><string>Connect to the model server you selected.</string>
-    <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

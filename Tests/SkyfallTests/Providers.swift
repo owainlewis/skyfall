@@ -36,35 +36,22 @@ extension Checks {
 }
 
 extension Checks {
-    static func compatibleChecks() throws {
+    static func terraChecks() throws {
         let state = Controller()
-        state.compatible = true
-        state.endpoint = Compatible.local
-        state.model = "example"
-        try check(try state.selected() is Compatible)
-        let env = ["SKYFALL_API_KEY": "test", "SKYFALL_ENDPOINT": Compatible.local]
-        let planner = try Compatible(endpoint: Compatible.local, model: "vision", environment: env)
-        let sample = try sample()
-        let request = try planner.message(sample)
-        try check(request.url?.absoluteString == Compatible.local && request.httpMethod == "POST")
-        try check(request.value(forHTTPHeaderField: "Authorization") == "Bearer test")
-        let json = try JSONSerialization.jsonObject(with: request.httpBody!) as! JSON
-        let messages = json["messages"] as! [JSON]
-        let content = messages[1]["content"] as! [JSON]
-        try check(content[1]["text"] as? String == sample.prompt)
-        try check((content[0]["image_url"] as? JSON)?["url"] as? String == sample.imageURL)
-        let other = try Compatible(
-            endpoint: "https://example.org/completions", model: "vision", environment: env)
-        try check(try other.message(sample).value(forHTTPHeaderField: "Authorization") == nil)
-        for url in [
-            "file:///tmp", "http://example.com", "https://key@example.org", "https://example.org?secret=key",
-        ] {
-            try rejects { _ = try Compatible(endpoint: url, model: "test") }
+        try check(state.planner as? Terra === state.terra)
+        var result: JSON = [
+            "model": "gpt-6.1-terra", "modelProvider": "openai", "approvalPolicy": "never",
+            "sandbox": ["type": "readOnly"], "thread": ["ephemeral": true],
+        ]
+        try check(Terra.accepts(result))
+        for (key, value) in [
+            "model": "different", "modelProvider": "other", "approvalPolicy": "on-request",
+            "sandbox": ["type": "workspaceWrite"], "thread": ["ephemeral": false],
+        ] as JSON {
+            let saved = result[key]
+            result[key] = value
+            try check(!Terra.accepts(result))
+            result[key] = saved
         }
-        let body = Data(#"{"choices":[{"message":{"content":"{\"action\":\"done\"}"}}]}"#.utf8)
-        let result = try Compatible.content(body, status: 200)
-        try check(try Proposal.decode(result, bounds: .zero) == .done)
-        try rejects { _ = try Compatible.content(body, status: 401) }
-        try rejects { _ = try Compatible.content(Data(), status: 200) }
     }
 }

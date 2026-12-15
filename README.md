@@ -1,8 +1,8 @@
 # Skyfall
 
-A native voice and text command panel for macOS 14+. Open Calculator, scroll or switch tabs without a model. For a visual task, choose GPT-6.1 Terra through Codex or a compatible vision server. You decide when to share the window and when to act.
+A native voice and text command panel for macOS 14+. Apple transcribes speech on your Mac. A small Swift parser handles everyday commands. For visual tasks, Skyfall uses OpenAI GPT-6.1 Terra through Codex. You decide when to share the window and when to act.
 
-<img src="docs/panel.png" width="500" alt="Skyfall command panel with a microphone, model menu, Stop and command field">
+<img src="docs/panel.png" width="500" alt="Skyfall command panel with a microphone, Terra indicator, Stop and command field">
 
 ## Install
 
@@ -49,7 +49,7 @@ Grant only the features you need in **System Settings → Privacy & Security**. 
 
 ## Visual requests
 
-Focus a visible window and ask **Find the inspector button and click it**. Review the command, app and destination before choosing **Share window once**. The image can include sensitive content anywhere in that window. Never share secrets. Skyfall keeps no screenshot history. A remote service or local server can retain requests under its own policies.
+Focus a visible window and ask **Find the inspector button and click it**. Review the command, app and destination before choosing **Share window once**. The image can include sensitive content anywhere in that window. Never share secrets. Skyfall keeps no screenshot history. Codex and OpenAI have their own retention settings.
 
 Inspect the proposed point or exact insertion. Command Return activates the highlighted confirmation. **Approve once** executes one action after a second local capture verifies the target. **Approve & share next window image** also sends a fresh image of the same window, the request and prior actions for another proposal. Each action needs approval. The limit is four actions. Stop if an answer, destination or point looks wrong. Changing windows, clicking elsewhere, timing out, or failing verification cancels the operation. Stop cannot recall a request or event already sent.
 
@@ -57,20 +57,9 @@ A changing caret, animation or clock can invalidate a review. A protected or ina
 
 ### Codex Terra
 
-Install and sign in to Codex CLI with `codex login` and access to `gpt-6.1-terra`. Tested with CLI 0.177.4. Skyfall checks `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and the Codex app resources for `codex`. The default uses a local app-server process with **remote inference** and low reasoning effort. Use a trusted CLI and account configuration. Skyfall starts the server only for an approved Terra request.
+Install and sign in to Codex CLI with `codex login` and access to `gpt-6.1-terra`. Tested with CLI 0.177.4. Skyfall checks `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and the Codex app resources for `codex`. Skyfall uses a local app-server process with **remote inference** and low reasoning effort. Use a trusted CLI and account configuration. Skyfall starts the server only for an approved Terra request.
 
-### Compatible vision server
-
-Choose **Compatible**, then use the gear to edit the full chat completions URL and model. For example, with a local Ollama server running and `qwen3-vl:8b` installed, use
-
-```text
-http://127.0.0.1:11434/v1/chat/completions
-qwen3-vl:8b
-```
-
-The server must accept non-streaming OpenAI-style chat messages with PNG data URLs, support JSON object response format and return a single JSON action in the assistant text. Text-only models cannot locate screen targets. Model precision and JSON reliability vary. A loopback address does not guarantee a server keeps data local. Skyfall never falls back to Codex.
-
-For authenticated services, set `SKYFALL_ENDPOINT`, `SKYFALL_MODEL` and optionally `SKYFALL_API_KEY` in the environment, then start `.build/Skyfall.app/Contents/MacOS/Skyfall` directly and select Compatible. Use HTTPS outside loopback. The key is sent only to the exact configured endpoint. Redirects are refused. Keep secrets out of URLs. The app remembers the provider, valid endpoint and model in user defaults.
+Skyfall uses the speech assets provided by macOS. You do not need to install or run a separate AI model. Audio stays on your Mac. See [the architecture](ARCHITECTURE.md) for how the app separates speech, commands and screen sharing.
 
 ## Test
 
@@ -88,16 +77,15 @@ make test
 | `make smoke` | Show, resize, hide and reopen a panel and launch Calculator |
 | `make voice` | macOS 26, generated speech through the analyzer, then Calculator |
 | `make terra` | Two synthetic image requests to signed-in Codex |
-| `make compatible` | Synthetic image to the environment endpoint and model or the local defaults above |
 
-The last two checks use a generated red rectangle and never capture the desktop. Live model calls may incur charges. SwiftPM users can also run `swift test` with a working Xcode installation. Use the bundled build for permissions and normal use.
+The Terra check uses a generated red rectangle and never captures the desktop. Live model calls may incur charges. SwiftPM users can also run `swift test` with a working Xcode installation. Use the bundled build for permissions and normal use.
 
 ### Measurements
 
-Development Mac, Apple silicon, macOS 26, optimized build. On 15 December 2026, 10,000 mixed commands after 500 warmups measured **0.0102 ms p50 and 0.0259 ms p95** from committed text through controller routing to executor entry. The p95 target is below 50 ms. This excludes UI rendering, permissions, OS event delivery and launch time.
+Development Mac, Apple silicon, macOS 26, optimized build. On 15 December 2026, 10,000 mixed commands after 500 warmups measured **0.0092 ms p50 and 0.0235 ms p95** from committed text through controller routing to executor entry. The p95 target is below 50 ms. This excludes UI rendering, permissions, OS event delivery and launch time.
 
-On the same synthetic 800 × 400 image, Terra proposed the center (600, 100) in 4.14 s cold and 2.53 s warm. Local [Qwen3-VL 2B](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF) proposed (600, 120), inside the rectangle, in 0.28 s on a repeated warm image. We used llama.cpp with Q4_K_M weights, the Q8_0 projector, a 4,096-token context and `--image-min-tokens 1024`. This is one target, with different cache conditions. The timer ends at validated coordinates. No click is sent.
+On a synthetic 800 × 400 image, Terra proposed the center (600, 100) in 5.08 s cold and 1.82 s warm. The timer ends at validated coordinates. No click is sent.
 
-Two generated “open Calculator” clips took 46 ms and 272 ms from the last audio buffer to a parsed command. Both launched the app. An additional synthetic “type hello world” sample was misheard and did not match a local command. Speech recognition can make mistakes. Live microphone to visible change and protected desktop automation still need a permissioned manual run.
+Three generated “open Calculator” clips took 46, 51 and 272 ms from the last audio buffer to a parsed command. All three launched the app. An additional synthetic “type hello world” sample was misheard and did not match a local command. Speech recognition can make mistakes. Live microphone to visible change and protected desktop automation still need a permissioned manual run.
 
 [Architecture](ARCHITECTURE.md) · [Design](docs/design.md) · [Research](docs/research.md) · [MIT license](LICENSE)
