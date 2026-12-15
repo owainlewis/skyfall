@@ -11,7 +11,7 @@ struct Failure: LocalizedError {
 final class Controller: ObservableObject {
     @Published var focus = UUID()
     @Published var input = ""
-    @Published var status = "Type a command or press ⌃⌥Space to speak."
+    @Published var status = "Click Talk, say “Open Calculator”, then click Finish."
     @Published var listening = false
     @Published var shortcutWarning = ""
     var showPanel: () -> Void = {}
@@ -21,7 +21,13 @@ final class Controller: ObservableObject {
 
     lazy var speech: SpeechInput = systemSpeech()
     private var timer: Task<Void, Never>?
-    private var recording = false
+    @Published private(set) var recording = false
+    @Published private(set) var preparing = false
+    var talkTitle: String {
+        if preparing { return "Starting…" }
+        if recording { return "Finish" }
+        return listening ? "Finishing…" : "Talk"
+    }
     private var earlyResult: String?
     private var speechTarget: Target?
 
@@ -36,6 +42,7 @@ final class Controller: ObservableObject {
         timer?.cancel()
         timer = nil
         if listening { speech.cancel() }
+        preparing = false
         recording = false
         earlyResult = nil
         listening = false
@@ -49,10 +56,7 @@ final class Controller: ObservableObject {
 
     func voice() {
         if listening {
-            guard recording else {
-                stop()
-                return
-            }
+            guard recording else { return }
             recording = false
             if let earlyResult {
                 submitSpeech(earlyResult)
@@ -66,6 +70,7 @@ final class Controller: ObservableObject {
         stop()
         let id = operation
         speechTarget = front()
+        preparing = true
         listening = true
         status = "Checking on-device English speech…"
         pending = Task { [weak self] in
@@ -75,15 +80,16 @@ final class Controller: ObservableObject {
                     guard let self, self.operation == id else { return }
                     switch event {
                     case .ready:
+                        self.preparing = false
                         self.recording = true
-                        self.status = "Listening on device · Press ⌃⌥Space to finish"
+                        self.status = "Listening… Click Finish when you’re done."
                         self.timeout(id, seconds: 30)
                     case .partial(let words):
-                        if self.recording { self.status = "Listening · " + String(words.prefix(160)) }
+                        if self.recording { self.status = "Hearing “" + String(words.prefix(160)) + "”" }
                     case .final(let words):
                         if self.recording {
                             self.earlyResult = words
-                            self.status = "Heard “" + String(words.prefix(140)) + "” · Press ⌃⌥Space to run"
+                            self.status = "Heard “" + String(words.prefix(140)) + "” · Click Finish to run"
                             self.speech.cancel()
                         } else {
                             self.submitSpeech(words)
@@ -117,6 +123,7 @@ final class Controller: ObservableObject {
     var perform: (Action, Target?, Approval?, @escaping (Error?) -> Void) throws -> Void = Desktop.perform
 
     func submit() {
+        guard !input.isEmpty else { return }
         let command = input
         stop()
         input = ""
@@ -140,6 +147,7 @@ final class Controller: ObservableObject {
                         try perform(action, target, nil) { [weak self] error in
                             guard let self, self.operation == id else { return }
                             if let error {
+                                self.input = command
                                 self.fail(error)
                             } else {
                                 self.status = "Sent · " + action.description
@@ -150,7 +158,10 @@ final class Controller: ObservableObject {
                 try offer(command, target: target)
                 return
             }
-        } catch { fail(error) }
+        } catch {
+            input = command
+            fail(error)
+        }
     }
 
     @Published var submission: Approval?

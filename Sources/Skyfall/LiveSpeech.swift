@@ -84,9 +84,7 @@ import Speech
                 await partial(final + text)
                 if segment.isFinal { final += text }
             }
-            var command = final.trimmingCharacters(in: .whitespacesAndNewlines)
-            // SpeechTranscriber adds sentence punctuation even to a single app name.
-            if command.hasSuffix("."), !command.lowercased().hasPrefix("type ") { command.removeLast() }
+            let command = final.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !command.isEmpty else { throw Failure("No speech heard. Try again or type.") }
             return command
         }

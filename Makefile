@@ -31,3 +31,17 @@ benchmark terra smoke: .build/checks
 voice: .build/checks
 	say -o .build/command.aiff "open Calculator"
 	.build/checks voice
+
+.PHONY: lint check package
+lint:
+	plutil -lint Resources/Info.plist
+	swift format lint --recursive --strict Sources Tests
+check: lint build test
+	codesign --verify --strict $(APP)
+
+# Cross-compile only when packaging. Daily builds stay native and incremental.
+package: build
+	xcrun swiftc -parse-as-library -swift-version 5 -sdk "$(SDK)" -module-cache-path .build/cache \
+		-target $(if $(filter arm64,$(shell uname -m)),x86_64,arm64)-apple-macosx14.0 \
+		-O -whole-module-optimization $(SRC) -o .build/Skyfall-other
+	bash scripts/package.sh
