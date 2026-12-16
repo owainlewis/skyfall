@@ -113,7 +113,7 @@ final class Controller: ObservableObject {
     }
 
     func voice() {
-        if micOn {
+        if micOn || live != nil {
             stop()
             return
         }
@@ -131,10 +131,29 @@ final class Controller: ObservableObject {
         }
     }
 
+    func testMicrophone() {
+        let session = Realtime()
+        connect(session)
+        status = "Speak now. Local only · 10 seconds"
+        session.testMicrophone()
+    }
+
+    func sendText() {
+        let words = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Commands.safe(words), !busy else { return }
+        if let live {
+            if live.submitText(words) { input = "" }
+        } else if let key = Realtime.key() {
+            let session = Realtime(textOnly: true)
+            connect(session)
+            input = ""
+            session.start(key: key, firstText: words)
+        }
+    }
     func connect(_ session: Realtime) {
         stop()
         live = session
-        micOn = true
+        micOn = !session.textOnly
         status = "Ask a question or tell me what to do."
         session.onFailure = { [weak self, weak session] reason in
             guard let self, let session, self.live === session else { return }
@@ -155,6 +174,8 @@ final class Controller: ObservableObject {
         }
     }
 
+    var isCalculator: (Target) -> Bool = CalculatorInput.accepts
+
     private func routeVoice(_ raw: String, words: String, zone: TimeZone) throws {
         guard !voiceInvalidated, voiceTarget == front() else { throw Window.changed }
         if let window = voiceWindow, try currentWindow(window.target) != window { throw Window.changed }
@@ -163,9 +184,32 @@ final class Controller: ObservableObject {
             let fields = try? JSONDecoder().decode([String: String].self, from: Data(raw.utf8)),
             fields.count == Proposal.fieldCount(raw)
         else { throw invalid }
+        let transcript = words.lowercased().replacingOccurrences(of: "’", with: "'")
+        guard
+            transcript.range(
+                of: #"\b(?:not|no|never|don't|do not|cancel|stop|won't|shouldn't)\b"#,
+                options: .regularExpression) == nil
+        else { throw Failure("No action taken.") }
+        let heard = Commands.safe(words) && words != "…" && words != "Transcript unavailable"
         var prompt = words
         let proposal: Proposal
         switch fields["action"] {
+        case "select_tab":
+            guard fields.count == 2, let title = fields["title"], Commands.safe(title, limit: 150), heard,
+                transcript.contains(title.lowercased()), let target = voiceTarget, isBrowser(target)
+            else { throw invalid }
+            guard
+                transcript.range(
+                    of: #"\b(switch|select|focus|activate|go to|bring)\b"#, options: .regularExpression)
+                    != nil
+            else { throw invalid }
+            if case .switchTab(let explicit) = try? Commands.parse(words),
+                explicit.caseInsensitiveCompare(title) != .orderedSame
+            {
+                throw invalid
+            }
+            dispatch(.switchTab(title), command: words, browser: sessionBrowser)
+            return
         case "observe":
             guard fields.count == 2, let instruction = fields["instruction"], Commands.safe(instruction)
             else { throw invalid }
@@ -173,17 +217,26 @@ final class Controller: ObservableObject {
             proposal = .observe
         case "type":
             guard fields.count == 2, let text = fields["text"], Commands.safe(text) else { throw invalid }
+            if let target = voiceTarget, isCalculator(target) {
+                guard heard, CalculatorInput.matches(text, spoken: transcript) else {
+                    throw Failure("Say an arithmetic expression such as one plus one.")
+                }
+                dispatch(.type(text), command: words, browser: nil)
+                return
+            }
             proposal = .act(.type(text))
         case "enter" where fields.count == 1: proposal = .act(.key(.enter))
         default:
             proposal = try Proposal.decodeText(raw, zone: zone)
             guard case .act(let proposed) = proposal else { throw invalid }
-            if let native = try? Commands.parse(words), matches(native, proposed) {
+            let direct =
+                (try? Commands.parse(words)).map { matches($0, proposed) }
+                ?? routine(proposed, transcript: transcript)
+            if heard && direct {
                 if case .launch(let name) = proposed, let browser = installedBrowser(name) {
                     navigate(.open, original: words, browser: browser)
                 } else {
-                    input = words
-                    submit(browser: sessionBrowser)
+                    dispatch(proposed, command: words, browser: sessionBrowser)
                 }
                 return
             }
@@ -193,7 +246,22 @@ final class Controller: ObservableObject {
         try present(proposal, offer: offer, screenOption: screen)
     }
 
-    // Only an independently recognized local command may skip model review.
+    // A model may resolve phrasing for routine actions. Keep arbitrary apps,
+    // destinations, submitted input and shared images behind review.
+    private func routine(_ action: Action, transcript: String) -> Bool {
+        switch action {
+        case .scroll: return true
+        case .browser(.open): return transcript.contains("browser")
+        case .key(.newTab), .key(.previousTab), .key(.nextTab), .key(.zoomIn), .key(.zoomOut),
+            .key(.resetZoom):
+            return voiceTarget.map(isBrowser) == true
+        case .launch(let name):
+            return (installedBrowser(name) != nil || name == "Calculator")
+                && transcript.contains(name.lowercased())
+        default: return false
+        }
+    }
+
     private func matches(_ native: Action, _ proposed: Action) -> Bool {
         switch (native, proposed) {
         case (.launch(let a), .launch(let b)):
@@ -400,7 +468,7 @@ final class Controller: ObservableObject {
                 let app = try await openBrowser(destination.url, selected)
                 guard operation == id, !Task.isCancelled else { return }
                 // Launch Services may complete just before the browser becomes active.
-                if micOn {
+                if micOn || live != nil {
                     for _ in 0..<60 where front() != app {
                         try await Task.sleep(for: .milliseconds(50))
                         guard operation == id, !Task.isCancelled else { return }
@@ -458,7 +526,6 @@ final class Controller: ObservableObject {
         let command = input
         resetOperation()
         input = ""
-        let id = operation
         let target = front()
         let action: Action
         do {
@@ -480,12 +547,24 @@ final class Controller: ObservableObject {
             }
             return
         }
+        dispatch(action, command: command, browser: browser)
+    }
+
+    private func dispatch(_ action: Action, command: String, browser: URL?) {
+        let target = front()
+        let id = operation
+        let arithmetic: Bool
+        if case .type(let text) = action, let target, isCalculator(target) {
+            arithmetic = CalculatorInput.keys(text) != nil
+        } else {
+            arithmetic = false
+        }
         do {
             if case .browser(let request) = action {
                 navigate(request, original: command, browser: browser)
                 return
             }
-            if micOn, case .type = action {
+            if micOn || live != nil, !arithmetic, case .type = action {
                 guard let target else { throw Window.changed }
                 try confirm(action, target: target)
                 return
@@ -498,6 +577,10 @@ final class Controller: ObservableObject {
             if action == .key(.newTab), target.map(isBrowser) != true {
                 throw Failure("Focus a web browser first.")
             }
+            if case .switchTab = action {
+                guard target.map(isBrowser) == true else { throw Failure("Focus a browser window first.") }
+                clearSite()
+            }
             if case .key = action { clearSite() }
             endEditing()
             guard operation == id else { return }
@@ -509,7 +592,8 @@ final class Controller: ObservableObject {
                     return
                 }
                 if case .type = action {
-                    self.complete("Inserted text.", browser: browser)
+                    self.complete(
+                        arithmetic ? "Sent expression to Calculator." : "Inserted text.", browser: browser)
                     return
                 }
                 if case .launch(let name) = action {
@@ -518,7 +602,9 @@ final class Controller: ObservableObject {
                     self.status = "Sent · " + action.description
                 }
                 self.remember(command, action.description, in: self.front())
-                if self.micOn { self.complete(self.status, browser: self.front() == target ? browser : nil) }
+                if self.micOn || self.live != nil {
+                    self.complete(self.status, browser: self.front() == target ? browser : nil)
+                }
             }
         } catch is Desktop.AppNotFound {
             guard operation == id else { return }
@@ -939,7 +1025,7 @@ final class Controller: ObservableObject {
     }
 
     func fail(_ error: Error) {
-        if micOn && !listening {
+        if (micOn || live != nil) && !listening {
             input = ""
             complete(error.localizedDescription)
         } else {

@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import WebKit
 
@@ -49,13 +50,13 @@ private struct VoiceOrb: NSViewRepresentable {
 struct VoiceShelf: View {
     @ObservedObject var state: Controller
     @ObservedObject var session: Realtime
+    @AppStorage("realtimeMic") private var mic = ""
     @State private var history = false
-    @State private var keyboard = false
     @FocusState private var typing: Bool
 
     private func toggleVoice() {
+        guard !session.textOnly else { return }
         UserDefaults.standard.set(true, forKey: "startedCloudVoice")
-        keyboard = false
         state.voice()
     }
     var body: some View {
@@ -71,10 +72,25 @@ struct VoiceShelf: View {
                     Image(systemName: history ? "text.bubble.fill" : "text.bubble")
                 }.help("Conversation transcript").accessibilityLabel("Transcript")
                 Menu {
-                    Button("Type a command") {
-                        state.stop()
-                        keyboard = true
+                    Menu("Microphone") {
+                        Button {
+                            state.stop()
+                            mic = ""
+                        } label: {
+                            Label("System default", systemImage: mic.isEmpty ? "checkmark" : "mic")
+                        }
+                        ForEach(DirectMicrophone.devices, id: \.uniqueID) { device in
+                            Button {
+                                state.stop()
+                                mic = device.uniqueID
+                            } label: {
+                                Label(
+                                    device.localizedName,
+                                    systemImage: device.uniqueID == mic ? "checkmark" : "mic")
+                            }
+                        }
                     }
+                    Button("Test microphone locally") { state.testMicrophone() }
                     Button("Use on-device dictation") {
                         state.stop()
                         UserDefaults.standard.set(true, forKey: "localVoice")
@@ -86,6 +102,11 @@ struct VoiceShelf: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("More")
+                Button("Quit") {
+                    state.stop()
+                    NSApp.terminate(nil)
+                }.keyboardShortcut("q", modifiers: .command)
+                    .help("Quit Skyfall")
             }.buttonStyle(.plain)
             HStack(spacing: 12) {
                 ZStack {
@@ -100,34 +121,68 @@ struct VoiceShelf: View {
                         Text(
                             state.micOn
                                 ? (state.busy && !state.planning && !state.openingBrowser
-                                    ? "Review request" : session.phase.rawValue) : "Mic off"
+                                    ? "Review request" : session.phase.rawValue)
+                                : (session.textOnly
+                                    ? (session.phase == .listening
+                                        ? "Text · Mic off" : session.phase.rawValue) : "Mic off")
                         )
                         .font(.system(size: 17, weight: .medium))
                     }
+                    if state.micOn && !session.inputName.isEmpty {
+                        HStack(spacing: 6) {
+                            HStack(alignment: .center, spacing: 2) {
+                                ForEach(0..<10, id: \.self) { i in
+                                    Capsule().fill(
+                                        Double(i) < session.micLevel * 10
+                                            ? Color.mint : Color.white.opacity(0.18)
+                                    ).frame(width: 3, height: 10)
+                                }
+                            }.accessibilityLabel("Input level").accessibilityValue(
+                                "\(Int(session.micLevel*100)) percent")
+                            Text(verbatim: session.inputName).lineLimit(1).font(.caption).foregroundStyle(
+                                .secondary)
+                        }
+                        if session.silent {
+                            Text("No signal yet. Choose … → Microphone.").font(.caption).foregroundStyle(
+                                .orange)
+                        }
+                    }
                     if state.busy
-                        || !state.micOn
+                        || !state.micOn && !session.textOnly
                             && !["Muted", "Unmute once, then speak. Pause between commands."].contains(
                                 state.status)
                     {
                         Text(verbatim: state.status).fixedSize(horizontal: false, vertical: true)
-                    } else if state.micOn {
+                    } else if state.micOn || session.textOnly {
                         Text(verbatim: session.lines.last?.text ?? state.status).lineLimit(3).foregroundStyle(
                             .secondary)
                     }
-                    if !state.micOn {
+                    if !state.micOn && !session.textOnly {
+                        if !mic.isEmpty {
+                            Text(
+                                DirectMicrophone.devices.first(where: { $0.uniqueID == mic })?.localizedName
+                                    ?? "Mic unavailable"
+                            ).font(.caption).foregroundStyle(.secondary)
+                        }
                         Text("Voice streams to OpenAI while on.").foregroundStyle(.secondary)
                     }
-                    Button {
-                        toggleVoice()
-                    } label: {
-                        Label(
-                            state.micOn ? "Mute" : "Start voice",
-                            systemImage: state.micOn ? "mic.slash.fill" : "mic.fill"
-                        )
-                        .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 14).frame(height: 30)
-                        .foregroundStyle(state.micOn ? Color.white : Color.black)
-                        .background(state.micOn ? Color.red.opacity(0.88) : Color.white, in: Capsule())
-                    }.buttonStyle(.plain).help("Control + Option + Space")
+                    if session.textOnly {
+                        Button("End chat") { state.stop() }
+                    } else {
+                        Button {
+                            toggleVoice()
+                        } label: {
+                            Label(
+                                state.micOn ? "Mute" : "Start voice",
+                                systemImage: state.micOn ? "mic.slash.fill" : "mic.fill"
+                            )
+                            .font(.system(size: 13, weight: .semibold)).padding(.horizontal, 14).frame(
+                                height: 30
+                            )
+                            .foregroundStyle(state.micOn ? Color.white : Color.black)
+                            .background(state.micOn ? Color.red.opacity(0.88) : Color.white, in: Capsule())
+                        }.buttonStyle(.plain).help("Control + Option + Space")
+                    }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             if history {
@@ -151,10 +206,17 @@ struct VoiceShelf: View {
                     }
                 }
             }
-            if keyboard && !state.micOn && !state.busy {
-                TextField("Type a command and press Return", text: $state.input).focused($typing)
-                    .onAppear { typing = true }.onSubmit { state.submit() }
-                if state.useTerra { Text("Unfamiliar typed requests go to OpenAI Terra.").font(.caption) }
+            if !state.micOn && !state.busy {
+                HStack {
+                    TextField("Message GPT Realtime…", text: $state.input)
+                        .textFieldStyle(.plain).focused($typing).onSubmit { state.sendText() }
+                    if session.textOnly && session.phase != .listening {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "return").foregroundStyle(.secondary)
+                    }
+                }.padding(10).background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    .help("Press Return to send to OpenAI. The microphone stays off.")
             }
         }
     }

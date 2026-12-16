@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// A single unmute owns one socket, microphone, playback queue and conversation.
@@ -31,6 +32,7 @@ import Foundation
     enum Phase: String {
         case connecting = "Connecting"
         case listening = "Listening"
+        case testing = "Local mic test"
         case thinking = "Thinking"
         case speaking = "Speaking"
         case working = "Working"
@@ -44,6 +46,13 @@ import Foundation
     @Published private(set) var lines = [Line]()
     @Published private(set) var phase: Phase = .connecting
     @Published private(set) var level = 0.0
+    @Published private(set) var micLevel = 0.0
+    @Published private(set) var inputName = ""
+    @Published private(set) var silent = false
+    private var strongest = 0
+    private var intervalPeak = 0
+    private var lastInput = ContinuousClock.now
+    private var monitor: Task<Void, Never>?
     var onFailure: (String) -> Void = { _ in }
     var onSpeech: () -> Void = {}
     var onAction: (String, String, TimeZone) -> Void = { _, _, _ in }
@@ -67,7 +76,12 @@ import Foundation
     private var responseAllowsAction = false
     private var pendingAction: Task<Void, Never>?
     private var lastLevel = ContinuousClock.now
-    init(audio: VoiceAudio? = nil) { self.injected = audio }
+    let textOnly: Bool
+    private var initialText: String?
+    init(audio: VoiceAudio? = nil, textOnly: Bool = false) {
+        self.injected = audio
+        self.textOnly = textOnly
+    }
 
     private var configuration: JSON {
         let instructions = """
@@ -88,7 +102,9 @@ import Foundation
             visit: host (a single hostname like youtube.com)
             search: query and site (youtube or google), infer from the recent conversation
             navigate: command (scroll up, scroll down, new tab, close tab, next tab, previous tab, zoom in, zoom out, reset zoom)
-            type: text (verbatim dictated text). enter: no extra fields.
+            type: text (verbatim dictated text, use digits and operator symbols for arithmetic e.g. 1+1).
+            enter: no extra fields. For Equals in Calculator use enter.
+            select_tab: title (the title fragment spoken by the user, for switching to an existing named browser tab).
             observe: instruction (self-contained request for Terra to examine the current window, include resolved references).
             Use observe for visual questions and specific visible controls. Never pretend to see the screen.
             calendar: title, start (local yyyy-MM-ddTHH:mm), minutes (digits, default 30), browser (canonical name or default).
@@ -107,7 +123,7 @@ import Foundation
                 "type": "string",
                 "enum": [
                     "launch", "browser", "visit", "search", "navigate", "type", "enter", "observe",
-                    "calendar",
+                    "calendar", "select_tab",
                 ],
             ] as JSON
         let params: JSON = [
@@ -121,20 +137,106 @@ import Foundation
             "format": ["type": "audio/pcm", "rate": 24000] as JSON,
             "transcription": ["model": "gpt-4o-mini-transcribe", "language": "en"],
             "turn_detection": [
-                "type": "server_vad", "silence_duration_ms": 700, "create_response": false,
+                "type": "server_vad", "threshold": 0.25, "prefix_padding_ms": 400, "silence_duration_ms": 700,
+                "create_response": false,
                 "interrupt_response": true,
             ] as JSON,
         ]
-        let session: JSON = [
+        var session: JSON = [
             "type": "realtime", "instructions": instructions,
             "audio": ["input": input, "output": ["voice": "marin"]], "tools": [tool], "tool_choice": "auto",
             "max_output_tokens": 768,
         ]
+        if textOnly {
+            session["output_modalities"] = ["text"]
+            session.removeValue(forKey: "audio")
+        }
         return ["type": "session.update", "session": session]
     }
 
-    func start(key: String) {
+    // Deliberately has no network setup. Use the same capture and conversion
+    // as a voice call, retain only the peak and stop after ten seconds.
+    func testMicrophone() {
         guard !closed, task == nil else { return }
+        task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                configured = true
+                try await startInput(local: true)
+                try await Task.sleep(for: .seconds(10))
+                guard !closed else { return }
+                guard lastInput.duration(to: .now) < .seconds(1) else {
+                    fail("Audio stopped arriving from " + inputName + ". Choose another microphone.")
+                    return
+                }
+                let result =
+                    strongest < 32 ? "No signal" : strongest < 600 ? "Quiet signal" : "Signal received"
+                let db =
+                    strongest == 0
+                    ? "" : " (processed peak " + String(Int(20 * log10(Double(strongest) / 32768))) + " dBFS)"
+                fail(result + " from " + inputName + db + ". Local test complete.")
+            } catch {
+                if !closed {
+                    fail((error as? Failure)?.message ?? "Microphone test failed. Check Sound settings.")
+                }
+            }
+        }
+    }
+
+    private func startInput(local: Bool) async throws {
+        try await audio.start { [weak self] data in
+            guard let self, !closed else { return }
+            guard !data.isEmpty else {
+                fail("Audio format or device changed. Select a microphone and restart voice.")
+                return
+            }
+            let peak = VoiceLevel.peak(data)
+            strongest = max(strongest, peak)
+            intervalPeak = max(intervalPeak, peak)
+            if lastInput.duration(to: .now) > .milliseconds(65) {
+                lastInput = .now
+                micLevel = max(VoiceLevel.display(intervalPeak), micLevel * 0.64)
+                intervalPeak = 0
+                if phase != .speaking { level = micLevel }
+            }
+            if !local { send(["type": "input_audio_buffer.append", "audio": data.base64EncodedString()]) }
+        }
+        guard !closed else { return }
+        inputName = (audio as? MacVoiceAudio)?.name ?? "Test input"
+        phase = local ? .testing : .listening
+        lastInput = .now
+        monitor = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled, let self, !self.closed else { return }
+                if self.lastInput.duration(to: .now) > .seconds(4) {
+                    self.fail("No microphone buffers. Check the input in Sound settings.")
+                    return
+                }
+                self.silent = self.strongest < 32 && self.phase != .speaking
+            }
+        }
+    }
+
+    @discardableResult func submitText(_ words: String) -> Bool {
+        guard textOnly, !closed, configured, phase == .listening, Commands.safe(words) else { return false }
+        let id = UUID().uuidString
+        inputID = id
+        line(id, "You", words)
+        if initialText == nil { onSpeech() }
+        initialText = nil
+        let item: JSON = [
+            "type": "message", "role": "user", "content": [["type": "input_text", "text": words]],
+        ]
+        send(["type": "conversation.item.create", "item": item])
+        respond(allowAction: true)
+        return true
+    }
+
+    func start(key: String, firstText: String? = nil) {
+        guard !closed, task == nil else { return }
+        initialText = firstText
+        if firstText != nil { onSpeech() }
         var request = URLRequest(url: URL(string: "wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1")!)
         request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
         let socket = URLSession(configuration: .ephemeral).webSocketTask(with: request)
@@ -162,9 +264,14 @@ import Foundation
                     if event["type"] as? String == "session.updated", !configured {
                         configured = true
                         watchdog?.cancel()
-                        try await audio.start { [weak self] data in self?.append(data) }
-                        guard !closed else { return }
-                        phase = .listening
+                        if textOnly {
+                            phase = .listening
+                            if let first = initialText {
+                                submitText(first)
+                            }
+                        } else {
+                            try await startInput(local: false)
+                        }
                     } else {
                         try receive(event)
                     }
@@ -182,11 +289,13 @@ import Foundation
         closed = true
         queue?.finish()
         task?.cancel()
+        monitor?.cancel()
         writer?.cancel()
         watchdog?.cancel()
         pendingAction?.cancel()
         socket?.cancel(with: .goingAway, reason: nil)
-        if configured || injected != nil { audio.stop() }
+        if !textOnly && (configured || injected != nil) { audio.stop() }
+        initialText = nil
         lines = []
         phase = .off
         call = nil
@@ -213,15 +322,6 @@ import Foundation
             fail("Voice network fell behind. Start voice again.")
             return
         }
-    }
-    private func append(_ data: Data) {
-        guard !closed else { return }
-        guard !data.isEmpty else {
-            fail("Audio device changed. Start voice again.")
-            return
-        }
-        if phase != .speaking { meter(data) }
-        send(["type": "input_audio_buffer.append", "audio": data.base64EncodedString()])
     }
     private func meter(_ data: Data) {
         guard lastLevel.duration(to: .now) > .milliseconds(65) else { return }
@@ -288,12 +388,14 @@ import Foundation
         switch type {
         case "session.created": send(configuration)
         case "input_audio_buffer.speech_started":
-            guard let id, id != inputID, !committed.contains(id) else { return }
+            guard !textOnly, let id, id != inputID, !committed.contains(id) else { return }
             interrupt()
             inputID = id
             line(id, "You", "…")
         case "input_audio_buffer.committed":
-            guard let id, id == inputID, phase == .listening, committed.insert(id).inserted else { return }
+            guard !textOnly, let id, id == inputID, phase == .listening, committed.insert(id).inserted else {
+                return
+            }
             respond(allowAction: true)
         case "conversation.item.input_audio_transcription.completed":
             if let id, let text = event["transcript"] as? String { line(id, "You", text) }
@@ -306,7 +408,7 @@ import Foundation
             expected = nil
             responseID = response?["id"] as? String
         case "response.output_audio.delta":
-            guard let responseID, event["response_id"] as? String == responseID, let id,
+            guard !textOnly, let responseID, event["response_id"] as? String == responseID, let id,
                 let raw = event["delta"] as? String, let data = Data(base64Encoded: raw)
             else { return }
             if playedItem != id { outputBytes = 0 }
@@ -319,9 +421,9 @@ import Foundation
                 self.playedItem = nil
                 if self.responseID == nil && self.phase == .speaking { self.phase = .listening }
             }
-        case "response.output_audio_transcript.done":
+        case "response.output_audio_transcript.done", "response.output_text.done":
             guard let responseID, event["response_id"] as? String == responseID, let id,
-                let text = event["transcript"] as? String
+                let text = (event["transcript"] ?? event["text"]) as? String
             else { return }
             line(id, "Skyfall", text)
         case "response.done":

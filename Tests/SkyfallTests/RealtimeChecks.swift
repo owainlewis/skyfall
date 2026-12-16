@@ -7,6 +7,29 @@ import AppKit
 
 extension Checks {
     static func realtimeChecks() async throws {
+        // EarPods input rate, quiet spoken signal followed by absolute silence.
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+        let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4410)!
+        samples.frameLength = 4410
+        let converter = try VoiceConverter(format)
+        for i in 0..<4410 { samples.floatChannelData![0][i] = 0.012 * sin(Float(i) * 0.09) }
+        let chunk = converter.pcm(samples)!
+        try check((4500...4800).contains(chunk.count))
+        try check(VoiceLevel.peak(chunk) > 1500)
+        let changed = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+        let other = AVAudioPCMBuffer(pcmFormat: changed, frameCapacity: 4800)!
+        other.frameLength = 4800
+        for i in 0..<4800 { other.floatChannelData![0][i] = 0.12 * sin(Float(i) * 0.09) }
+        try check(converter.pcm(other).map { VoiceLevel.peak($0) > 0 } == true)
+        try check(converter.pcm(samples).map { VoiceLevel.peak($0) > 0 } == true)
+        let blank = Data(repeating: 0, count: 4800)
+        try check(VoiceLevel.peak(blank) == 0)
+        try check(try Commands.parse("Open a new tab.") == .key(.newTab))
+        try check(try BrowserTabs.index("swift", in: ["Google", "Swift.org"]) == 1)
+        try rejects { _ = try BrowserTabs.index("swift", in: ["Swift 1", "Swift 2"]) }
+        try rejects { _ = try BrowserTabs.index("private", in: ["Swift"]) }
+        try check(!CalculatorInput.matches("999", spoken: "type one plus one"))
+        try check(CalculatorInput.matches("1+1", spoken: "type 1+1."))
         let w = Realtime(audio: GeneratedVoice())
         let controller = Controller()
         var sent = [Action]()
@@ -21,12 +44,12 @@ extension Checks {
         func event(_ type: String, _ fields: JSON = [:]) throws {
             try w.receive(fields.merging(["type": type]) { $1 })
         }
-        func turn(_ id: String) throws {
+        func turn(_ id: String, _ words: String = "Scroll down the page.") throws {
             try event("input_audio_buffer.speech_started", ["item_id": id])
             try event("input_audio_buffer.committed", ["item_id": id])
             try event(
                 "conversation.item.input_audio_transcription.completed",
-                ["item_id": id, "transcript": "Scroll down the page."])
+                ["item_id": id, "transcript": words])
             try event(
                 "response.created", ["response": ["id": id, "metadata": ["turn": w.expected ?? ""]] as JSON])
         }
@@ -64,16 +87,35 @@ extension Checks {
             controller.status.contains("unsupported") || controller.status.contains("Unsupported")
         }
         try check(sent.count == 1 && !controller.busy)
+        try turn("scroll", "Would you move down the page a little?")
+        try finish("scroll")
+        try await until { sent.count == 2 }
+        try check(sent.last == .scroll(up: false) && !controller.busy)
+        try turn("negative", "Don't scroll down.")
+        try finish("negative")
+        try await Task.sleep(for: .milliseconds(30))
+        try check(sent.count == 2)
+        controller.isCalculator = { _ in true }
+        try turn("calc", "Type one plus one.")
+        try finish("calc", args: #"{"action":"type","text":"1 + 1"}"#)
+        try await until { sent.count == 3 }
+        try check(sent.last == .type("1 + 1") && controller.submission == nil)
+        try check(CalculatorInput.keys("1 + 1")?.count == 3)
+        for blocked in [
+            "1+1=", "1+1\n", "1+1;ls", "1+1⌘", "1+1+", "1++1", "1.3.4", "1 2",
+            String(repeating: "1", count: 50),
+        ] { try check(CalculatorInput.keys(blocked) == nil) }
         try turn("e")
         controller.stop()
         try finish("e")
-        try check(sent.count == 1 && !controller.micOn && w.lines.isEmpty)
+        try check(sent.count == 3 && !controller.micOn && w.lines.isEmpty)
     }
 }
 
 @MainActor final class GeneratedVoice: VoiceAudio {
     var input: ((Data) -> Void)?
     var output = 0
+    var silence: Task<Void, Never>?
     var player: MacVoiceAudio?
     func start(_ input: @escaping (Data) -> Void) async throws {
         try player?.startSilentPlayback()
@@ -87,6 +129,7 @@ extension Checks {
     }
     func interrupt() -> Int { player?.interrupt() ?? 0 }
     func stop() {
+        silence?.cancel()
         input = nil
         player?.stop()
     }
@@ -94,23 +137,32 @@ extension Checks {
         let url = URL(fileURLWithPath: ".build/realtime.aiff")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        process.arguments = ["-o", url.path, words]
+        process.arguments = ["-o", url.path, "--data-format=BEI16@44100", words]
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw Failure("Audio fixture failed") }
         let file = try AVAudioFile(forReading: url)
+        try Checks.check(file.processingFormat.sampleRate == 44100)
+        silence?.cancel()
         let converter = try VoiceConverter(file.processingFormat)
         let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 2048)!
         while file.framePosition < file.length {
             try file.read(into: buffer)
+            // Exercise quiet speech at the wired headset sample rate.
+            if let channel = buffer.floatChannelData?[0] {
+                for i in 0..<Int(buffer.frameLength) { channel[i] *= 0.035 }
+            }
             guard let data = converter.pcm(buffer) else { throw Failure("Conversion failed") }
             input?(data)
             try await Task.sleep(for: .seconds(Double(data.count) / 48000))
         }
-        for _ in 0..<18 {
-            input?(Data(repeating: 0, count: 4800))
-            try await Task.sleep(for: .milliseconds(100))
+        silence = Task { [weak self] in
+            while !Task.isCancelled {
+                self?.input?(Data(repeating: 0, count: 4800))
+                try? await Task.sleep(for: .milliseconds(100))
+            }
         }
+        try await Task.sleep(for: .milliseconds(1200))
     }
 }
 

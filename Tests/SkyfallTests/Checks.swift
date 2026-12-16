@@ -16,6 +16,10 @@ import SwiftUI
             }
         }
         @MainActor static func run() async throws {
+            if CommandLine.arguments.contains("eval") {
+                try await Checks.textFlows()
+                return
+            }
             if CommandLine.arguments.contains("realtime") {
                 try await Checks.liveConversation()
                 return

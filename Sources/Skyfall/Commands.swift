@@ -38,6 +38,7 @@ enum Action: Equatable {
     case key(Key)
     case type(String)
     case click(CGPoint)
+    case switchTab(String)
 
     var contextDescription: String {
         if case .type = self { return "Inserted text" }
@@ -51,6 +52,7 @@ enum Action: Equatable {
         case .scroll(let up): return up ? "Scroll up" : "Scroll down"
         case .key(let key): return "Press \(key.rawValue)"
         case .type(let text): return "Insert \(text.debugDescription)"
+        case .switchTab(let title): return "Switch to tab " + title
         case .click(let p): return "Click at (\(Int(p.x)), \(Int(p.y)))"
         }
     }
@@ -95,6 +97,14 @@ enum Commands {
             if text.last == "," { text.removeLast() }
         }
         let words = text.lowercased().split(separator: " ").joined(separator: " ")
+        if ["open a new tab", "open new tab", "open a new browser tab", "open new browser tab"].contains(
+            words)
+        {
+            return .key(.newTab)
+        }
+        if words.hasPrefix("switch to tab ") {
+            return .switchTab(String(words.dropFirst(14)))
+        }
         if words.hasPrefix("scroll ") {
             let direction = String(words.dropFirst(7))
             if ["up", "down", "up the page", "down the page"].contains(direction) {
@@ -130,6 +140,8 @@ struct Target: Equatable {
 }
 
 enum Desktop {
+    static let accessRequired = Failure(
+        "Accessibility is blocked. Remove the old Skyfall entry, then add this app with Show app.")
     struct AppNotFound: LocalizedError {
         var errorDescription: String? { "App name not found. Use the name shown in Applications." }
     }
@@ -164,8 +176,7 @@ enum Desktop {
 
     static func focus(_ target: Target) throws -> AXUIElement {
         guard AXIsProcessTrusted() else {
-            throw Failure(
-                "Allow Skyfall in System Settings → Privacy & Security → Accessibility, then reopen.")
+            throw accessRequired
         }
         let app = AXUIElementCreateApplication(target.pid)
         AXUIElementSetMessagingTimeout(app, 0.2)
@@ -214,12 +225,24 @@ enum Desktop {
             return
         }
         guard let target, target == Target.front else { throw Failure("The active app changed.") }
+        if case .type(let text) = action, approval == nil, CalculatorInput.accepts(target),
+            let keys = CalculatorInput.keys(text)
+        {
+            try CalculatorInput.send(keys, to: target)
+            completion(nil)
+            return
+        }
+        if case .switchTab(let title) = action {
+            try BrowserTabs.select(title, in: target)
+            completion(nil)
+            return
+        }
         let field = try focus(target)
         guard approval.map({ CFEqual($0.focus, field) }) ?? true, target == Target.front else {
             throw Failure("Focus changed. Try again.")
         }
         switch action {
-        case .launch, .browser: throw Failure("Unexpected input action.")
+        case .launch, .browser, .switchTab: throw Failure("Unexpected input action.")
         case .type(let text):
             guard Commands.safe(text),
                 ["AXTextField", "AXTextArea", "AXComboBox"].contains(

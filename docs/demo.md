@@ -2,9 +2,22 @@
 
 Run this on the same Mac, build, microphone and browser profile you will use on stream. Keep the app bundle in one place. Updating an ad hoc signed build may invalidate privacy grants.
 
+## Text first
+
+Run `make eval` with a private project .env. Then click the Realtime text field in the app. Use one turn per line. Choose a disposable window and verify the visible result after each turn.
+
+1. Open Google Chrome. Check the active browser.
+2. Open a new tab. Verify the count increased by one.
+3. Search Google for Swift programming language. Check the query and actual results.
+4. Scroll down the page. Switch to the Swift programming language tab.
+5. Say or type “Do not close this tab”. The tab count must stay the same.
+6. Close this tab. Review the selected disposable tab before confirming and verify exactly one closes.
+7. Open Calculator. Start from zero. Type 1+1. Verify the display, then press Enter and confirm. Expect 2.
+8. End chat and check the mic remains off.
+
 ## Realtime preflight
 
-Run `make realtime` with a private checkout .env and API access. This sends generated questions to OpenAI, plays the replies through a silent mixer, validates an unsaved draft against a simulated browser and opens Calculator. No microphone is used. On the actual mic, click **Start voice**, ask a question, interrupt the answer, then ask to open Calculator. Confirm the foreground window. Check **Mute** stops both playback and listening. The speech bubble shows recent turns until muted. Use the calendar conversation below without opening a real draft on stream.
+Run `make realtime` with a private checkout .env and API access. This sends generated questions to OpenAI, plays the replies through a silent mixer, validates an unsaved draft against a simulated browser and opens Calculator. No microphone is used. Choose **… → Test microphone locally**. Speak while the meter is visible. If the level stays flat or buffers stop, select another device in **… → Microphone** and repeat. Then click **Start voice**, ask a question, interrupt the answer, then ask to open Calculator. Confirm the foreground window. Check **Mute** stops both playback and listening. The speech bubble shows recent turns until muted. Use the calendar conversation below without opening a real draft on stream.
 
 ## Before going live
 

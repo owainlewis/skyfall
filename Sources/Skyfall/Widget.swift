@@ -290,7 +290,7 @@ struct Widget: View {
             }
             if state.needsAccessibility && (!state.busy || state.recording) {
                 HStack {
-                    Text("Scrolling, tabs and typing need Accessibility.").font(.caption)
+                    Text("Accessibility blocked. Remove old Skyfall, then add this copy.").font(.caption)
                     Spacer()
                     Button("Open Settings") {
                         state.stop()

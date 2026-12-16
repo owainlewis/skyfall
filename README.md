@@ -27,9 +27,17 @@ Put a single `OPENAI_API_KEY=...` entry in a private file at `~/Library/Applicat
 
 With a key installed, click **Start voice** or the orb. Wait for **Listening** and say “Open Calculator”. Try “Tell me about the piano”, interrupt mid-answer and ask “How many keys does it have?” Open the speech bubble for the last 30 transcript entries. **Mute** closes the connection and clears the session. The first cloud session requires a click. The mic shortcut works thereafter.
 
-Skyfall streams audio continuously to OpenAI while connected, including nearby voices. Keep private conversations out of earshot. The app sends tool results back for spoken confirmation. The model can ask for a screen observation, which always requires separate permission. Model proposals need review unless an independently transcribed local command matches. Insertion, Enter, tab closure and calendar drafts always need review. The model can mishear you. Check the target before approving.
+Skyfall streams audio continuously to OpenAI while connected, including nearby voices. Keep private conversations out of earshot. The app sends tool results back for spoken confirmation. The model can ask for a screen observation, which always requires separate permission. Recognized commands, routine navigation and validated arithmetic in Apple Calculator can run directly. General text insertion, Enter, tab closure and calendar drafts require review. The model can mishear you. Check the target before approving.
 
-Use the **…** menu to type a command or switch to on-device dictation. With no key, the on-device controls appear automatically.
+If the meter stays flat, choose **… → Microphone** and select an input for Skyfall. This does not change the Mac’s system default. **… → Test microphone locally** listens for 10 seconds, shows a processed peak and stops. It opens no network connection and saves no audio. If prompted, allow microphone access before speaking. Try the built-in microphone if a headset drops out. External and non-default inputs use direct capture. Use headphones to avoid speaker feedback.
+
+### Try the same session with text
+
+Type **Open Google Chrome** into **Message GPT Realtime** and press Return. The microphone stays off. Continue with **Open a new tab**, **Search Google for Swift programming language**, **Scroll down**, then **Close this tab**. Verify the selected tab before confirming. You can also try **Switch to the Swift programming language tab**. Matching uses the active browser’s accessible tab titles and stops if the match is ambiguous. Some browsers do not expose tab titles. Website requests use Launch Services and can open another tab.
+
+For Calculator, send **Open Calculator**, then **Type 1+1**, then **Press Enter** and confirm. Calculator accepts short numeric expressions via the keypad. No arbitrary keyboard sequences or clipboard contents are sent. **End chat** drops the conversation. **Quit** closes the app.
+
+Use the **…** menu to switch to on-device dictation. With no key, the on-device controls appear automatically.
 
 ## Try on-device dictation
 
@@ -37,7 +45,7 @@ Skyfall stays visible beneath the menu bar. Drag its background if it covers wha
 
 1. Click **Unmute**, allow the microphone and wait for **Listening**. Say **“Open browser”** and pause for about a second.
 2. Wait for **Listening**. Say **“Go to YouTube”**, then wait for the same cue and say **“Search for Claude videos”**.
-3. Click **Mute**. Listening continues between commands until muted. Hide also mutes. Confirm spoken text insertion, Enter, tab closure and all model-proposed actions.
+3. Click **Mute**. Listening continues between commands until muted. Hide also mutes. Confirm ordinary text insertion, Enter, tab closure and reviewed actions.
 
 While muted, type a command and press Return. Opening an app or visiting a website works without Accessibility. For scrolling and tab controls, use **Open Settings** in the panel to allow Skyfall under Accessibility. **Show app** locates the exact copy to add. Reopen the app after granting access. Ad hoc builds can need fresh permission after replacement.
 
@@ -111,7 +119,7 @@ Use one command per line, up to 500 UTF-8 bytes. Text after `type` is literal. W
 Grant only the features you need in **System Settings → Privacy & Security**. Launching an installed app by name needs none of these permissions.
 
 - **Microphone** for speech. Use installed US English speech assets. On macOS 26 with current build tools, Skyfall prefers SpeechAnalyzer. The older recognizer also requires **Speech Recognition**. In dictation mode recognition stays on device. Realtime sends your audio to OpenAI. Type if unavailable.
-- **Accessibility** for keys, scrolling, text insertion and verifying the target for visual requests. Add Skyfall in Settings if it is missing.
+- **Accessibility** for keys, scrolling, text insertion and verifying the target for visual requests. If Skyfall reports blocked access despite an enabled switch, remove the obsolete entry and use **Show app** to add the exact running copy. A newly built ad hoc executable has a different signature. Quit and reopen that same bundle after granting access.
 - **Screen & System Audio Recording** for a visual request. Skyfall requests a still image of one window. It does not record system audio. Reopen after granting access.
 
 ## On-device dictation with Terra
@@ -165,7 +173,8 @@ make test
 | `make smoke` | Show, resize, hide and reopen a panel and launch Calculator |
 | `make voice` | macOS 26, generated speech through the analyzer, then Calculator |
 | `make terra` | Two synthetic image requests to signed-in Codex |
-| `make realtime` | Billable OpenAI API check with the project .env, generated speech, silent Mac playback, simulated Calendar and a real Calculator launch |
+| `make eval` | Live, billable Realtime text scenarios with simulated Chrome and Calculator, no mic or desktop input |
+| `make realtime` | Billable OpenAI API check with the project .env, quiet generated speech at 44.1 kHz, silent Mac playback, simulated Calendar and a real Calculator launch |
 | `make rehearsal` | macOS 26, generated voice sequence with automatic pauses, simulated targets, signed-in Terra with synthetic prompts and image |
 
 The Terra check uses a generated red rectangle and never captures the desktop. Live model calls may incur charges. SwiftPM users can also run `swift test` with a working Xcode installation. Use the bundled build for permissions and normal use.

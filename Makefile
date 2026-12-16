@@ -51,7 +51,9 @@ package: build
 		-O -whole-module-optimization $(SRC) -o .build/Skyfall-other
 	bash scripts/package.sh
 
-.PHONY: rehearsal realtime
+.PHONY: rehearsal realtime eval
+eval: .build/checks
+	.build/checks eval
 realtime: .build/checks
 	.build/checks realtime
 rehearsal: .build/checks
