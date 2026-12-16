@@ -120,7 +120,8 @@ struct VoiceShelf: View {
                         Circle().fill(state.micOn ? Color.mint : Color.gray).frame(width: 7, height: 7)
                         Text(
                             state.micOn
-                                ? (state.busy && !state.planning && !state.openingBrowser && !state.inserting
+                                ? (state.busy && !state.briefing && !state.planning && !state.openingBrowser
+                                    && !state.inserting
                                     ? "Review request" : session.phase.rawValue)
                                 : (session.textOnly
                                     ? (session.phase == .listening
@@ -147,7 +148,9 @@ struct VoiceShelf: View {
                                 .orange)
                         }
                     }
-                    if state.busy
+                    if state.brief != nil {
+                        Text("Morning briefing").font(.callout)
+                    } else if state.busy
                         || !state.micOn && !session.textOnly
                             && !["Muted", "Unmute once, then speak. Pause between commands."].contains(
                                 state.status)

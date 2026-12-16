@@ -201,7 +201,9 @@ struct Widget: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if let desktop = state.desktop {
+            if state.briefSettings {
+                BriefSettings(state: state)
+            } else if let desktop = state.desktop {
                 ComputerUseShelf(session: desktop, close: state.stop)
             } else if state.realtimeEnabled {
                 VoiceShelf(state: state, session: state.live ?? standby)
@@ -298,12 +300,26 @@ struct Widget: View {
                     }
                 }
             }
-            if state.desktop == nil && !state.micOn && !state.busy && state.live == nil {
-                Button("Use Codex Computer Use in Chrome") { state.pairDesktop() }
-            }
-            if state.desktop == nil && state.needsAccessibility && (!state.busy || state.recording) {
+            if let brief = state.brief { BriefCard(brief: brief, state: state) }
+            if state.desktop == nil && !state.briefSettings && !state.micOn && !state.busy
+                && state.live == nil
+            {
                 HStack {
-                    Text("Accessibility blocked. Remove old Skyfall, then add this copy.").font(.caption)
+                    Button("Morning briefing") { state.runBrief() }
+                    Button {
+                        state.openBriefSettings()
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }.help("Briefing settings").accessibilityLabel("Briefing settings")
+                    Spacer()
+                    Button("Chrome with Codex") { state.pairDesktop() }
+                }.controlSize(.small)
+            }
+            if state.desktop == nil && !state.briefSettings && state.brief == nil && state.needsAccessibility
+                && (!state.busy || state.recording)
+            {
+                HStack {
+                    Text("Accessibility is for Mac control. Briefings work without it.").font(.caption)
                     Spacer()
                     Button("Open Settings") {
                         state.stop()
@@ -320,7 +336,7 @@ struct Widget: View {
                     }.help("Drag this copy of Skyfall into the Accessibility list.")
                 }.controlSize(.small)
             }
-            if state.desktop != nil || state.realtimeEnabled {
+            if state.desktop != nil || state.realtimeEnabled || state.briefSettings {
                 EmptyView()
             } else if state.useTerra {
                 Text("While unmuted, unfamiliar speech and recent app context go to OpenAI.").font(.caption)

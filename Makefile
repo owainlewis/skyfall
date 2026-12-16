@@ -58,3 +58,7 @@ realtime: .build/checks
 	.build/checks realtime
 rehearsal: .build/checks
 	.build/checks rehearsal
+
+.PHONY: brief-voice brief-linear
+brief-voice brief-linear: .build/checks
+	.build/checks $@

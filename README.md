@@ -21,11 +21,24 @@ Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://o
 
 The screen planner is optional. Try your first command without a Codex account, an API key or a separate model download.
 
+## Morning briefing
+
+In the main panel, choose **Start voice**, wait for **Listening** and say **“Run my morning briefing.”** In dictation mode, unmute and enable spoken answers. For a silent check, click **Morning briefing** or type the phrase and press Return in a fresh session. Exit the separate Chrome panel first. Briefings need no Accessibility or Screen Recording permission.
+
+1. Open the gear beside **Morning briefing**. Select your operations repo if it isn't next to the Skyfall checkout. Check the business name and EU project before connecting.
+2. Use the links in the panel to get an [Airtime agent token](https://useairtime.com/settings/agents) and a [PostHog EU personal key](https://eu.posthog.com/settings/user-api-keys) with Query Read for the project. Airtime tokens can also allow edits. Skyfall calls only the two read tools. Keep keys out of chat and the repo.
+3. For Linear, leave the field empty to use the signed-in Codex CLI with Linear connected. A saved [Linear personal key](https://linear.app/settings/account/security) with read access takes precedence. Blank fields preserve saved keys.
+4. Choose **Save and check briefing**. Skyfall stores keys on this Mac in Keychain. Use **Remove** to forget a key. Revoke it at the service to disable it everywhere.
+
+The panel links to one piece to finish, the top assigned commitment and yesterday’s email opt-in submissions versus a week earlier. Spoken summaries leave out daily metrics. Missing services are named. Stop with Control + Option + Escape. With Realtime, the trigger audio goes to OpenAI. The Mac reads out the results locally.
+
+Skyfall reads the heading, numbered **Priorities** and EU dashboard link in `context/business.md` and the **Every morning** section of `.agents/skills/daily-plan/SKILL.md`. This first workflow supports specific rules for content, YouTube, Linear blockers and the opt-in funnel. It does not execute arbitrary Markdown or write a weekly plan. To add trigger phrases or limit the reads, copy [the optional workflow](docs/morning.md) to `workflows/morning.md` in your operations repo. Keep the headings, use one phrase per bullet and number the selected steps from 1. Changes apply on the next run. See [the exact rules](ARCHITECTURE.md#operations-briefing).
+
 ## Chrome with Codex Computer Use (experimental)
 
 Use this when you want the [desktop Computer Use tool](https://learn.chatgpt.com/docs/computer-use) to work inside Chrome. It requires a running Codex desktop chat with Chrome access and permission to run the local Skyfall helper. There’s one setup message per session.
 
-1. Open Skyfall. If you’re already chatting, choose **Mute** or **End chat**. Click **Use Codex Computer Use in Chrome**.
+1. Open Skyfall. If you’re already chatting, choose **Mute** or **End chat**. Click **Chrome with Codex**.
 2. Click **Copy setup message**. Paste it into a new Codex desktop chat and send. Keep that chat running. The message contains a short-lived pairing key. Keep it private.
 3. Wait for **Ready** in Skyfall. Type **Go to google.com** and press Return. Wait for the result. Try **Type swift programming into the search box**, **Search for swift programming**, **Scroll down**, then **Close this tab**.
 4. With an OpenAI key, **Start voice** streams microphone audio to Realtime for transcription. Wait between requests. The desktop chat interprets the final words and reports results in the panel. There are no spoken replies in this mode.
@@ -188,6 +201,8 @@ make test
 | `make smoke` | Show, resize, hide and reopen a panel and launch Calculator |
 | `make voice` | macOS 26, generated speech through the analyzer, then Calculator |
 | `make terra` | Two synthetic image requests to signed-in Codex |
+| `make brief-voice` | Billable Realtime check with generated speech, sibling operations repo and simulated service data. No microphone. |
+| `make brief-linear` | Live read through signed-in Codex with Linear connected and an operations repo. No issue content printed. |
 | `make eval` | Live, billable Realtime text scenarios with simulated Chrome and Calculator, no mic or desktop input |
 | `make realtime` | Billable OpenAI API check with the project .env, quiet generated speech at 44.1 kHz, silent Mac playback, simulated Calendar and a real Calculator launch |
 | `make rehearsal` | macOS 26, generated voice sequence with automatic pauses, simulated targets, signed-in Terra with synthetic prompts and image |

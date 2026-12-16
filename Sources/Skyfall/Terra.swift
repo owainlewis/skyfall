@@ -1,5 +1,28 @@
 import Foundation
 
+/// Poll in short intervals so a stalled child or an inherited output pipe cannot
+/// delay Stop or prevent another service from delivering its result.
+enum CodexPipe {
+    static func read(_ handle: FileHandle, until deadline: ContinuousClock.Instant) throws -> Data {
+        var fd = pollfd(fd: handle.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        while ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            let status = poll(&fd, 1, 75)
+            if status == 0 || (status < 0 && errno == EINTR) { continue }
+            guard status > 0 else { throw Failure("Codex pipe unavailable.") }
+            var data = Data(count: 65536)
+            let count = data.withUnsafeMutableBytes { bytes in
+                Darwin.read(fd.fd, bytes.baseAddress, bytes.count)
+            }
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw Failure("Couldn’t read from Codex.") }
+            data.count = count
+            return data
+        }
+        throw Failure("Codex timed out. Check your connection.")
+    }
+}
+
 // One outstanding request per connection. Ephemeral threads never share turn context.
 @MainActor final class Terra: Planner {
     static let model = "gpt-6.1-terra"
@@ -18,7 +41,9 @@ import Foundation
     private var ready = false
     private var disabledServers: Set<String> = []
 
-    nonisolated private static func inventory(_ executable: String) async throws -> Set<String> {
+    nonisolated static func inventory(
+        _ executable: String, until deadline: ContinuousClock.Instant = .now.advanced(by: .seconds(10))
+    ) async throws -> Set<String> {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.currentDirectoryURL = FileManager.default.temporaryDirectory
@@ -32,8 +57,18 @@ import Foundation
         let pipe = Pipe()
         process.standardOutput = pipe
         try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
+        defer { if process.isRunning { process.terminate() } }
+        var data = Data()
+        while true {
+            let bytes = try CodexPipe.read(pipe.fileHandleForReading, until: deadline)
+            if bytes.isEmpty { break }
+            data.append(bytes)
+            guard data.count <= 4_000_000 else { throw Failure("Codex inventory too large.") }
+        }
+        while process.isRunning {
+            guard ContinuousClock.now < deadline else { throw Failure("Codex inventory timed out.") }
+            try await Task.sleep(for: .milliseconds(15))
+        }
         struct Entry: Decodable { let name: String }
         guard process.terminationStatus == 0,
             let list = try? JSONDecoder().decode([Entry].self, from: data),
@@ -87,7 +122,7 @@ import Foundation
         }
     }
 
-    private static func locate() throws -> String {
+    nonisolated static func locate() throws -> String {
         let home = NSHomeDirectory()
         let locations = [
             home + "/.local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex",

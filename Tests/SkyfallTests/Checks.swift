@@ -16,6 +16,21 @@ import SwiftUI
             }
         }
         @MainActor static func run() async throws {
+            if CommandLine.arguments.contains("brief-linear") {
+                let rules = try BriefRules.load()
+                let brief = try await BriefClients(connectedLinear: ConnectedLinear.read).run(
+                    rules, keys: [:])
+                guard let row = brief.rows.first(where: { $0.id == .linear }) else {
+                    throw Failure("Missing Linear step.")
+                }
+                if row.problem { throw Failure(row.text) }
+                print("PASS · read assigned Linear issues via Codex and built the briefing row")
+                return
+            }
+            if CommandLine.arguments.contains("brief-voice") {
+                try await Checks.briefVoice()
+                return
+            }
             if CommandLine.arguments.contains("desktop-demo") {
                 try await Checks.desktopDemo()
                 return
@@ -115,6 +130,7 @@ import SwiftUI
 
     static func offline() async throws {
         try await computerUseChecks()
+        try await briefingChecks()
         let browser = "Open a new browser tab and go to google.com."
         try check(try Commands.parse(browser)?.description == "Open https://google.com")
 

@@ -35,6 +35,7 @@ final class Controller: ObservableObject {
         if recording { return "Listening" }
         if listening { return "Transcribing…" }
         if voiceReply.speaking { return "Speaking" }
+        if briefing { return "Morning briefing" }
         if planning || openingBrowser { return "Working…" }
         return busy ? "Waiting for approval" : "Working…"
     }
@@ -66,6 +67,71 @@ final class Controller: ObservableObject {
     @Published private(set) var openingBrowser = false
 
     @Published private(set) var desktop: ComputerUse?
+    @Published var briefSettings = false
+    @Published var brief: MorningBrief?
+    @Published private(set) var briefing = false
+    var loadBriefRules: () throws -> BriefRules = { try BriefRules.load() }
+    var customBriefTrigger: (String) -> Bool = { words in
+        // Ordinary commands need no repo reads unless the user has defined aliases.
+        guard
+            FileManager.default.fileExists(
+                atPath: BriefRules.location.appendingPathComponent("workflows/morning.md").path)
+        else { return false }
+        return (try? BriefRules.load().matches(words)) == true
+    }
+    var fetchBrief: (BriefRules) async throws -> MorningBrief = { rules in
+        try await BriefClients(connectedLinear: ConnectedLinear.read).run(rules, lookup: BriefKeys.lookup)
+    }
+
+    func openBriefSettings() {
+        stop()
+        briefSettings = true
+    }
+
+    private func handleBrief(_ words: String) -> Bool {
+        guard
+            BriefRules.defaults.contains(BriefRules.normalized(words))
+                || customBriefTrigger(words)
+        else { return false }
+        runBrief()
+        return true
+    }
+
+    func runBrief() {
+        guard !briefing, desktop == nil, !briefSettings else { return }
+        resetOperation()
+        input = ""
+        brief = nil
+        briefing = true
+        let id = operation
+        status = "Checking your morning plan…"
+        pending = Task { [weak self] in
+            guard let self, self.operation == id else { return }
+            let result: MorningBrief
+            do { result = try await self.fetchBrief(self.loadBriefRules()) } catch {
+                guard self.operation == id, !Task.isCancelled else { return }
+                result = MorningBrief(name: "Morning briefing", summary: error.localizedDescription, rows: [])
+            }
+            guard self.operation == id, !Task.isCancelled else { return }
+            self.brief = result
+            self.status = result.summary
+            if self.micOn && (self.live != nil || self.speakReplies) {
+                self.live?.reporting(true)
+                self.speak(result.summary)
+                repeat {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    guard self.operation == id, !Task.isCancelled else { return }
+                } while self.voiceReply.speaking
+            }
+            // Private titles and results never enter the model's conversation.
+            if self.live == nil && self.micOn {
+                self.startListening(outcome: result.summary)
+            } else {
+                self.resetOperation()
+            }
+        }
+    }
+
     func pairDesktop() {
         stop()
         input = ""
@@ -73,6 +139,8 @@ final class Controller: ObservableObject {
     }
 
     func stop() {
+        brief = nil
+        briefSettings = false
         desktop?.stop()
         desktop = nil
         micOn = false
@@ -91,6 +159,10 @@ final class Controller: ObservableObject {
     }
 
     private func resetOperation() {
+        if briefing {
+            live?.reporting(false)
+            briefing = false
+        }
         voiceReply.stop()
         interpreting = nil
         interactedDuringRequest = false
@@ -125,6 +197,7 @@ final class Controller: ObservableObject {
     }
 
     func voice() {
+        guard !briefSettings else { return }
         if let desktop {
             if desktop.voice != nil { desktop.toggleVoice() }
             return
@@ -157,6 +230,9 @@ final class Controller: ObservableObject {
     func sendText() {
         let words = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Commands.safe(words), !busy else { return }
+        if let live, !live.textOnly || live.phase != .listening { return }
+        if handleBrief(words) { return }
+        brief = nil
         if let live {
             if live.submitText(words) { input = "" }
         } else if let key = Realtime.key() {
@@ -186,6 +262,11 @@ final class Controller: ObservableObject {
                 self.isBrowser(target) ? try? self.focused(target) : nil
             }
             self.status = "Listening…"
+        }
+        session.handleLocal = { [weak self, weak session] words in
+            guard let self, let session, self.live === session else { return false }
+            self.brief = nil
+            return self.handleBrief(words)
         }
         session.onAction = { [weak self, weak session] raw, words, zone in
             guard let self, let session, self.live === session else { return }
@@ -329,6 +410,7 @@ final class Controller: ObservableObject {
     }
 
     func interrupted() {
+        if briefing { return }
         if live != nil { voiceInvalidated = true }
         guard busy, !preparing else { return }
         if let interpreting, interpreting.target == front() {
@@ -558,6 +640,8 @@ final class Controller: ObservableObject {
     func submit(browser: URL? = nil) {
         guard !input.isEmpty else { return }
         let command = input
+        if handleBrief(command) { return }
+        brief = nil
         resetOperation()
         input = ""
         let target = front()
@@ -722,7 +806,8 @@ final class Controller: ObservableObject {
         micOn || !conversation.isEmpty || busy || (speakReplies && status.hasPrefix("Terra · "))
     }
     var busy: Bool {
-        launchReview != nil || openingBrowser || textOffer != nil || browserReview != nil || planning
+        briefing || launchReview != nil || openingBrowser || textOffer != nil || browserReview != nil
+            || planning
             || submission != nil || inserting
             || sharing != nil || review != nil || listening
     }

@@ -25,6 +25,10 @@ An experimental Chrome panel pairs with an active Codex desktop chat for one ses
 
 In dictation mode a menu bar item opens a small floating panel above other windows. Show a mic, text entry, Terra AI switch, optional spoken answers and Mute. Use a global shortcut for speech and a separate panic key. Restore the previously focused app before input. Show permission guidance at the point of need. Keep typed input available if speech is unavailable. Stream [Apple Speech](https://developer.apple.com/documentation/speech/sfspeechaudiobufferrecognitionrequest) partials for feedback, require on-device recognition and offer typing if unavailable. Commit a final transcript once after a pause or manual early submission. The mic starts muted. Once unmuted, listen between commands until muted or hidden. Never act on a partial.
 
+### Morning briefing
+
+“Run my morning briefing” runs a read-only workflow from the main panel. The repo supplies business priorities, daily-plan rules and optional [trigger phrases and steps](morning.md). Fetch Airtime, Linear and PostHog independently. Speak the selected piece of work and the leading commitment. Display metrics and source links in the panel. Surface missing services and keep the other results usable. No screen capture or desktop input is involved. See [architecture](../ARCHITECTURE.md#operations-briefing) for the supported subset.
+
 ## Data flow and boundary
 
 1. A single coordinator owns an operation ID. A new request, interruption or Stop invalidates the old one, closes audio, cancels outstanding work and dismisses pending review. Check the ID again before each side effect.

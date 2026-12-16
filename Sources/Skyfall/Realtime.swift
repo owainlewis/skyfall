@@ -57,12 +57,31 @@ import Foundation
     // In a desktop session, only final committed transcripts go to Codex.
     // Never request a second, independent mac_action from Realtime.
     var onTranscript: ((String) -> Void)?
+    var handleLocal: ((String) -> Bool)?
+    private var localSpeech = false
+    func reporting(_ speaking: Bool) {
+        localSpeech = speaking
+        phase = speaking ? .speaking : .listening
+    }
+
+    private var transcribed = Set<String>()
     private var finalWords: String?
     private func deliverTranscript() {
-        guard let onTranscript, let id = inputID, committed.contains(id), let finalWords else { return }
-        inputID = nil
+        guard let id = inputID, committed.contains(id), let finalWords else { return }
         self.finalWords = nil
-        onTranscript(finalWords)
+        if let onTranscript {
+            inputID = nil
+            onTranscript(finalWords)
+        } else if let handleLocal {
+            watchdog?.cancel()
+            if handleLocal(finalWords) {
+                inputID = nil
+                phase = .working
+                send(["type": "conversation.item.delete", "item_id": id])
+            } else {
+                respond(allowAction: true)
+            }
+        }
     }
     var onSpeech: () -> Void = {}
     var onAction: (String, String, TimeZone) -> Void = { _, _, _ in }
@@ -215,7 +234,9 @@ import Foundation
                 intervalPeak = 0
                 if phase != .speaking { level = micLevel }
             }
-            if !local { send(["type": "input_audio_buffer.append", "audio": data.base64EncodedString()]) }
+            if !local && !localSpeech {
+                send(["type": "input_audio_buffer.append", "audio": data.base64EncodedString()])
+            }
         }
         guard !closed else { return }
         inputName = (audio as? MacVoiceAudio)?.name ?? "Test input"
@@ -412,7 +433,7 @@ import Foundation
         switch type {
         case "session.created": send(configuration)
         case "input_audio_buffer.speech_started":
-            guard !textOnly, let id, id != inputID, !committed.contains(id) else { return }
+            guard !textOnly, !localSpeech, let id, id != inputID, !committed.contains(id) else { return }
             interrupt()
             inputID = id
             finalWords = nil
@@ -421,15 +442,22 @@ import Foundation
             guard !textOnly, let id, id == inputID, phase == .listening, committed.insert(id).inserted else {
                 return
             }
-            if onTranscript == nil { respond(allowAction: true) } else { deliverTranscript() }
+            if onTranscript != nil || handleLocal != nil {
+                if handleLocal != nil { deadline(12) }
+                deliverTranscript()
+            } else {
+                respond(allowAction: true)
+            }
         case "conversation.item.input_audio_transcription.completed":
-            if onTranscript != nil, let id, id == inputID, let text = event["transcript"] as? String {
+            if onTranscript != nil || handleLocal != nil, let id, id == inputID,
+                let text = event["transcript"] as? String, transcribed.insert(id).inserted
+            {
                 finalWords = text
                 deliverTranscript()
             }
             if let id, let text = event["transcript"] as? String { line(id, "You", text) }
         case "conversation.item.input_audio_transcription.failed":
-            if onTranscript != nil, let id, id == inputID {
+            if onTranscript != nil || handleLocal != nil, let id, id == inputID {
                 throw Failure("Transcription failed. Start voice again.")
             }
             if let id { line(id, "You", "Transcript unavailable") }
