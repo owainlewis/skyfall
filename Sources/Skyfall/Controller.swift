@@ -43,6 +43,7 @@ final class Controller: ObservableObject {
     private var voiceInvalidated = false
     private var voiceTarget: Target?
     private var voiceWindow: Window?
+    private var voiceField: AXUIElement?
     private var speechFailures = 0
     private var interpreting: TextOffer?
     private var interactedDuringRequest = false
@@ -69,6 +70,7 @@ final class Controller: ObservableObject {
         live?.stop()
         live = nil
         voiceWindow = nil
+        voiceField = nil
         voiceTarget = nil
         speechFailures = 0
         selectedBrowser = nil
@@ -166,6 +168,9 @@ final class Controller: ObservableObject {
             self.voiceInvalidated = false
             self.voiceTarget = self.front()
             self.voiceWindow = self.voiceTarget.flatMap { try? self.currentWindow($0) }
+            self.voiceField = self.voiceTarget.flatMap { target in
+                self.isBrowser(target) ? try? self.focused(target) : nil
+            }
             self.status = "Listening…"
         }
         session.onAction = { [weak self, weak session] raw, words, zone in
@@ -175,6 +180,7 @@ final class Controller: ObservableObject {
     }
 
     var isCalculator: (Target) -> Bool = CalculatorInput.accepts
+    var isSearchField: (Target, AXUIElement) -> Bool = BrowserInput.emptySearch
 
     private func routeVoice(_ raw: String, words: String, zone: TimeZone) throws {
         guard !voiceInvalidated, voiceTarget == front() else { throw Window.changed }
@@ -185,10 +191,16 @@ final class Controller: ObservableObject {
             fields.count == Proposal.fieldCount(raw)
         else { throw invalid }
         let transcript = words.lowercased().replacingOccurrences(of: "’", with: "'")
+        let literal =
+            fields["action"] == "type"
+            && fields["text"].map {
+                BrowserInput.explicitInsertion($0, in: words)
+            } == true
         guard
-            transcript.range(
-                of: #"\b(?:not|no|never|don't|do not|cancel|stop|won't|shouldn't)\b"#,
-                options: .regularExpression) == nil
+            literal
+                || transcript.range(
+                    of: #"\b(?:not|no|never|don't|do not|cancel|stop|won't|shouldn't)\b"#,
+                    options: .regularExpression) == nil
         else { throw Failure("No action taken.") }
         let heard = Commands.safe(words) && words != "…" && words != "Transcript unavailable"
         var prompt = words
@@ -222,6 +234,14 @@ final class Controller: ObservableObject {
                     throw Failure("Say an arithmetic expression such as one plus one.")
                 }
                 dispatch(.type(text), command: words, browser: nil)
+                return
+            }
+            if heard, let window = voiceWindow, let field = voiceField,
+                literal,
+                isSearchField(window.target, field), try CFEqual(field, focused(window.target))
+            {
+                let binding = Approval(id: operation, window: window, focus: field, searchOnly: true)
+                try deliver(.type(text), boundTo: binding)
                 return
             }
             proposal = .act(.type(text))
@@ -600,6 +620,7 @@ final class Controller: ObservableObject {
                     self.status = "Opened " + name
                 } else {
                     self.status = "Sent · " + action.description
+                    if case .scroll = action { self.status += " · Movement unverified" }
                 }
                 self.remember(command, action.description, in: self.front())
                 if self.micOn || self.live != nil {
@@ -631,23 +652,27 @@ final class Controller: ObservableObject {
     func enter(_ id: UUID) {
         guard let submission, submission.id == id, operation == id else { return }
         self.submission = nil
-        do {
-            let target = submission.window.target
-            guard try currentWindow(target) == submission.window,
-                try CFEqual(focused(target), submission.focus)
-            else { throw Window.changed }
-            endEditing()
-            guard id == operation else { return }
-            try perform(pendingInput, target, submission) { [weak self] error in
-                guard let self, id == self.operation else { return }
-                if let error {
-                    self.fail(error)
-                } else {
-                    self.clearSite()
-                    self.complete("Sent to " + target.name)
-                }
+        do { try deliver(pendingInput, boundTo: submission) } catch { fail(error) }
+    }
+
+    private func deliver(_ action: Action, boundTo binding: Approval) throws {
+        let target = binding.window.target
+        guard operation == binding.id, try currentWindow(target) == binding.window,
+            try CFEqual(focused(target), binding.focus)
+        else { throw Window.changed }
+        endEditing()
+        guard binding.id == operation else { return }
+        var delivery = binding
+        delivery.current = { [weak self] in self?.operation == binding.id }
+        try perform(action, target, delivery) { [weak self] error in
+            guard let self, binding.id == self.operation else { return }
+            if let error {
+                self.fail(error)
+            } else {
+                self.clearSite()
+                self.complete(action.contextDescription + " · " + target.name)
             }
-        } catch { fail(error) }
+        }
     }
 
     let terra = Terra()

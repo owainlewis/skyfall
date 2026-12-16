@@ -105,10 +105,30 @@ extension Checks {
             "1+1=", "1+1\n", "1+1;ls", "1+1⌘", "1+1+", "1++1", "1.3.4", "1 2",
             String(repeating: "1", count: 50),
         ] { try check(CalculatorInput.keys(blocked) == nil) }
+        controller.isCalculator = { _ in false }
+        controller.isBrowser = { _ in true }
+        controller.currentWindow = { Window(target: $0, number: 1, bounds: .zero) }
+        let field = AXUIElementCreateApplication(getpid())
+        controller.focused = { _ in field }
+        controller.isSearchField = { _, _ in true }
+        let type = #"{"action":"type","text":"swift programming"}"#
+        try turn("query", "Type swift programming into the Google search bar.")
+        try finish("query", args: type)
+        try await until { sent.count == 4 || controller.submission != nil }
+        try check(sent.last == .type("swift programming") && controller.submission == nil)
+        try turn("rewrite", "Type something else")
+        try finish("rewrite", args: type)
+        try await until { controller.submission != nil }
+        try check(sent.count == 4)
+        controller.isSearchField = { _, _ in false }
+        try turn("ordinary", "Type swift programming")
+        try finish("ordinary", args: type)
+        try await until { controller.submission != nil }
+        try check(sent.count == 4)
         try turn("e")
         controller.stop()
         try finish("e")
-        try check(sent.count == 3 && !controller.micOn && w.lines.isEmpty)
+        try check(sent.count == 4 && !controller.micOn && w.lines.isEmpty)
     }
 }
 

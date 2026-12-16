@@ -24,6 +24,10 @@ extension Checks {
         var visits = [URL]()
         var scrolls = 0
         var display = ""
+        var query = ""
+        sky.isSearchField = { target, _ in
+            target == chrome && tabs[selected] == "Google" && query.isEmpty
+        }
         var actions = [Action]()
         sky.front = { app }
         sky.focused = { _ in field }
@@ -38,7 +42,7 @@ extension Checks {
             app = chrome
             if let url {
                 visits.append(url)
-                tabs.append("Swift programming language - Google Search")
+                tabs.append(url.path == "/search" ? "Swift programming language - Google Search" : "Google")
                 selected = tabs.count - 1
             }
             return app
@@ -50,6 +54,8 @@ extension Checks {
                 tabs.append("New Tab")
                 selected = tabs.count - 1
             case .scroll(up: false) where target == chrome: scrolls += 1
+            case .type(let text) where target == chrome && approval?.searchOnly == true:
+                query = text
             case .switchTab(let name) where target == chrome: selected = try BrowserTabs.index(name, in: tabs)
             case .key(.closeTab) where target == chrome && approval != nil && selected > 0:
                 tabs.remove(at: selected)
@@ -103,9 +109,14 @@ extension Checks {
         session.start(key: key)
         try await waitForTurn("setup")
         try await turn("Open Google Chrome") { app == chrome && tabs.count == 1 }
+        try await turn("Go to google.com") { visits.first?.host == "google.com" }
+        try await turn("Type swift programming in the Google search bar") {
+            query.lowercased() == "swift programming" && sky.submission == nil
+        }
+        try await turn("Close this tab", confirm: true) { tabs == ["Unrelated tab"] }
         try await turn("Open a new tab") { tabs.count == 2 && selected == 1 }
         try await turn("Search Google for Swift programming language") {
-            guard visits.count == 1, let url = visits.first, url.host == "www.google.com" else {
+            guard visits.count == 2, let url = visits.last, url.host == "www.google.com" else {
                 return false
             }
             return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value

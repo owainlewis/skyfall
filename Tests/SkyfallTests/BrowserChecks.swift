@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 
 #if SWIFT_PACKAGE
     @testable import Skyfall
@@ -6,6 +7,42 @@ import AppKit
 
 extension Checks {
     static func browserChecks() async throws {
+        try check(BrowserInput.pageKey(up: false) == kVK_PageDown)
+        try check(BrowserInput.pageKey(up: true) == kVK_PageUp)
+        for phrase in [
+            "Type C++", "Please put C++ in the search box.", "Enter C++ into the Google search bar",
+        ] {
+            try check(BrowserInput.explicitInsertion("C++", in: phrase))
+        }
+        for phrase in [
+            "Don't type C++", "Type C++ and submit", "Type C", "Do you like C++?", "Type C++ in Mail",
+        ] {
+            try check(!BrowserInput.explicitInsertion("C++", in: phrase))
+        }
+        try check(
+            BrowserInput.explicitInsertion("no country for old men", in: "Type no country for old men."))
+        let page = URL(string: "https://www.google.com/")!
+        try check(BrowserInput.googleSearch(page, label: "Search", role: "AXComboBox"))
+        try check(!BrowserInput.googleSearch(page, label: "Password", role: "AXTextField"))
+        try check(!BrowserInput.googleSearch(page, label: "Search", role: "AXSecureTextField"))
+        for bad in [
+            "http://www.google.com", "https://google.com.example.org", "https://google.com:8443",
+            "https://google.com@other.org", "https://accounts.google.com", "https://google.com/forms",
+        ] {
+            try check(!BrowserInput.googleSearch(URL(string: bad)!, label: "Search", role: "AXComboBox"))
+        }
+        try check(BrowserInput.expectedValue(before: "", range: nil, text: "Swift") == "Swift")
+        try check(BrowserInput.expectedValue(before: "old", range: nil, text: "Swift") == nil)
+        try check(
+            BrowserInput.expectedValue(before: "🐦old", range: CFRange(location: 2, length: 3), text: "new")
+                == "🐦new")
+        try check(
+            BrowserInput.expectedValue(before: "🐦old", range: CFRange(location: 1, length: 1), text: "new")
+                == nil)
+        try check(
+            BrowserInput.expectedValue(before: "a", range: CFRange(location: 1, length: .max), text: "new")
+                == nil)
+
         for phrase in ["open browser", "Open my browser.", "Open the browser!"] {
             try check(try Commands.parse(phrase) == .browser(.open))
         }

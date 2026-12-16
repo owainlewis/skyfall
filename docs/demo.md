@@ -7,9 +7,9 @@ Run this on the same Mac, build, microphone and browser profile you will use on 
 Run `make eval` with a private project .env. Then click the Realtime text field in the app. Use one turn per line. Choose a disposable window and verify the visible result after each turn.
 
 1. Open Google Chrome. Check the active browser.
-2. Open a new tab. Verify the count increased by one.
+2. Go to google.com. Wait for the empty Search box to have focus. Type “Type swift programming in the Google search bar” into Skyfall. Verify the actual box contains just “swift programming” and no search has been submitted. Close this disposable tab with confirmation. Open a new tab. Verify the count increased by one.
 3. Search Google for Swift programming language. Check the query and actual results.
-4. Scroll down the page. Switch to the Swift programming language tab.
+4. Scroll down the page. Check that the top result moves out of view. Scroll up again and check it returns. Switch to the Swift programming language tab.
 5. Say or type “Do not close this tab”. The tab count must stay the same.
 6. Close this tab. Review the selected disposable tab before confirming and verify exactly one closes.
 7. Open Calculator. Start from zero. Type 1+1. Verify the display, then press Enter and confirm. Expect 2.

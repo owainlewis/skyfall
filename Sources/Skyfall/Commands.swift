@@ -246,23 +246,33 @@ enum Desktop {
         case .type(let text):
             guard Commands.safe(text),
                 ["AXTextField", "AXTextArea", "AXComboBox"].contains(
-                    attribute(field, kAXRoleAttribute) as? String ?? ""),
+                    attribute(field, kAXRoleAttribute) as? String ?? "")
+            else { throw Failure("Click an editable, non-secure text field first.") }
+            if BrowserInput.chrome(target) {
+                try BrowserInput.insert(
+                    text, in: field, on: target, binding: approval, completion: completion)
+                return
+            }
+            guard approval?.searchOnly != true,
                 AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, text as CFString)
                     == .success
-            else { throw Failure("Focus an editable, non-secure text field that supports text insertion.") }
+            else { throw Failure("This field does not support text insertion.") }
         case .key(let key):
             if (key == .closeTab || key == .enter) && approval == nil {
                 throw Failure("Confirm before sending this key.")
             }
             let (code, flags) = key.event
-            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
-                let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false)
-            else { throw Failure("Could not create a key event.") }
-            down.flags = flags
-            up.flags = flags
-            down.postToPid(target.pid)
-            up.postToPid(target.pid)
+            try sendKey(code, flags: flags, to: target)
         case .scroll(let up):
+            if BrowserInput.chrome(target) {
+                let role = attribute(field, kAXRoleAttribute) as? String
+                guard role != "AXTextArea", role != "AXTextField", role != "AXComboBox",
+                    attribute(field, kAXExpandedAttribute) as? Bool != true
+                else { throw Failure("Click the page outside the input or suggestions, then scroll.") }
+                // Chrome can silently drop process-directed scroll wheel events.
+                try sendKey(BrowserInput.pageKey(up: up), flags: .maskSecondaryFn, to: target)
+                break
+            }
             guard
                 let event = CGEvent(
                     scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
@@ -300,5 +310,16 @@ enum Desktop {
             up.postToPid(target.pid)
         }
         completion(nil)
+    }
+
+    @MainActor private static func sendKey(_ code: Int, flags: CGEventFlags, to target: Target) throws {
+        guard Target.front == target else { throw Window.changed }
+        guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
+            let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false)
+        else { throw Failure("Could not create a key event.") }
+        down.flags = flags
+        up.flags = flags
+        down.postToPid(target.pid)
+        up.postToPid(target.pid)
     }
 }

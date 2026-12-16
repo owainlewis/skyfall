@@ -132,6 +132,8 @@ struct Approval {
     let id: UUID
     let window: Window
     let focus: AXUIElement
+    var searchOnly = false
+    var current: @MainActor () -> Bool = { true }
 }
 
 struct Sharing {
