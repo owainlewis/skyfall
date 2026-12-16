@@ -5,7 +5,13 @@ typealias JSON = [String: Any]
 struct PlanRequest {
     let prompt: String
     let png: Data?
-    var rules: String { png == nil ? Self.commandRules : Self.rules }
+    let zone = TimeZone.current
+    private let now = Date()
+    var rules: String {
+        png == nil
+            ? Self.commandRules + "\nCurrent local time: " + CalendarDraft.localTime(now, in: zone)
+            : Self.rules
+    }
     var items: [JSON] {
         var items: [JSON] = [["type": "text", "text": prompt, "text_elements": []]]
         if let png {
@@ -20,6 +26,13 @@ struct PlanRequest {
         Answer informational questions directly in one or two short, conversational sentences with
         {"action":"answer","text":"your reply"}. Do not claim to see the current screen without an image.
         When a request depends on the current screen or a prior item's position, use {"action":"observe"}.
+        For a request to create a calendar event, including "open Chrome and create an event", prepare
+        ONE unsaved Google Calendar draft instead of a launch or visit. If title, day or start time
+        are missing ask one short question via answer for only the missing details. Use prior turns
+        to complete the request, retaining the requested browser. Resolve relative dates from current
+        local time. Default to 30 minutes. Use the requested browser's canonical Mac name or "default".
+        {"action":"calendar","title":"Team sync","start":"yyyy-MM-ddTHH:mm","minutes":"30","browser":"Google Chrome"}
+        No invitations, recurrence or automatic saves. Explain these limits if requested.
         For a request to open an installed Mac application, infer its canonical bundle name from the
         spoken name, correcting transcription errors. Use {"action":"launch","name":"Visual Studio Code"}.
         For other tasks choose ONE supported action.
@@ -74,7 +87,7 @@ enum Proposal: Equatable {
         return count
     }
 
-    static func decodeText(_ raw: String) throws -> Proposal {
+    static func decodeText(_ raw: String, zone: TimeZone = .current) throws -> Proposal {
         let invalid = Failure("Terra returned an unsupported command.")
         guard raw.utf8.count <= 4096,
             let object = try? JSONDecoder().decode([String: String].self, from: Data(raw.utf8)),
@@ -85,6 +98,13 @@ enum Proposal: Equatable {
         case ("launch", 2):
             guard let name = object["name"], Commands.validAppName(name) else { throw invalid }
             return .act(.launch(name))
+        case ("calendar", 5):
+            guard let title = object["title"], let start = object["start"],
+                let minutes = object["minutes"], let browser = object["browser"]
+            else { throw invalid }
+            let draft = try CalendarDraft(
+                title: title, start: start, minutes: minutes, browser: browser, zone: zone)
+            return .act(.browser(.calendar(draft)))
         case ("browser", 1): return .act(.browser(.open))
         case ("visit", 2):
             guard let host = object["host"] else { throw invalid }

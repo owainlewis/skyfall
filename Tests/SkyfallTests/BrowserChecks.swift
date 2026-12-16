@@ -122,6 +122,12 @@ extension Checks {
         speech.emit?(.final("Go to YouTube.com."))
         try await until { state.recording }
         try check(visits.map { $0?.absoluteString } == [nil, "https://youtube.com"] && hidden == 0)
+        state.useTerra = false
+        try await until { state.recording }
+        try check(state.conversation.isEmpty)
+        speech.emit?(.final("Search for jazz"))
+        try await until { state.recording }
+        try check(visits.last??.host == "www.youtube.com")
         state.stop()
     }
     static func intentChecks() async throws {

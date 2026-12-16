@@ -111,7 +111,18 @@ Grant only the features you need in **System Settings → Privacy & Security**. 
 
 Chat keeps the last four requests and results in memory for the same app, including recent website commands and answers about shared screens. **Mute** clears context. It also expires after two minutes of inactivity. Mute before changing subjects or switching accounts. Skyfall has no live feed of the browser, so name the site when in doubt. For “What can you see?” and “Click the first one”, expect a separate sharing prompt for each new image.
 
+Skyfall uses on-device transcription, signed-in Codex for reasoning and the Mac voice for replies. It does not stream your microphone to OpenAI Realtime. You don't need a separate API key for this setup. If an active speech stream drops, Skyfall retries up to three times. Repeat the interrupted command when **Listening** returns.
+
 Speech pauses during planning, approvals and spoken replies. Wait for **Listening** before speaking again. Keep playback muted when the mic is active. Nearby voices can be mistaken for commands. Do not dictate secrets.
+
+### Try a calendar conversation
+
+1. Enable **Terra AI** and the speaker, then **Unmute**. Say “Open Chrome and create an event in my calendar.”
+2. After the question, wait for **Listening** and say “Tomorrow at ten thirty AM, call it Project check-in.” Stay in the same app for both turns.
+3. Review the browser, title, local time and duration. Choose **Open Google Calendar draft** to send the details to Google in a browser URL. The URL may appear in browser history.
+4. Check the account and details in Google Calendar. Click **Save** there to create the event or close the draft to discard it.
+
+The draft defaults to 30 minutes. Skyfall cannot verify that you saved it, invite guests or create recurring events. It does not access your calendar account directly.
 
 ## Visual requests
 

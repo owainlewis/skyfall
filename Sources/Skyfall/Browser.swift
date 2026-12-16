@@ -8,11 +8,13 @@ enum BrowserCommand: Equatable {
     }
 
     case open
+    case calendar(CalendarDraft)
     case visit(String)
     case search(String, Site?)
 
     var description: String {
         switch self {
+        case .calendar(let draft): return draft.description
         case .open: return "Open browser"
         case .visit(let host): return "Open https://" + host
         case .search(let query, let site): return "Search \(site?.rawValue ?? "the web") for “\(query)”"
@@ -76,6 +78,7 @@ enum BrowserCommand: Equatable {
 
     func destination(previous: Site?) -> (url: URL?, site: Site?) {
         switch self {
+        case .calendar(let draft): return (draft.url, nil)
         case .open: return (nil, nil)
         case .visit(let host):
             let youtube = host == "youtube.com" || host.hasSuffix(".youtube.com")

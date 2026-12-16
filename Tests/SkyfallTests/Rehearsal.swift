@@ -70,7 +70,7 @@ extension Checks {
         }
         controller.useTerra = true
         controller.voice()
-        for (phrase, expected) in examples {
+        func say(_ phrase: String) async throws {
             let path = ".build/rehearsal.aiff"
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
@@ -82,6 +82,9 @@ extension Checks {
             speech.finished = false
             let text = try await transcribe(path, listening: speech)
             speech.emit?(.final(text))
+        }
+        for (phrase, expected) in examples {
+            try await say(phrase)
             if expected == .launch("Visual Studio Code") {
                 let start = ContinuousClock.now
                 while controller.planning && start.duration(to: .now) < .seconds(42) {
@@ -110,6 +113,44 @@ extension Checks {
             sent == [
                 .scroll(up: false), .key(.closeTab), .launch("Calculator"), .launch("Visual Studio Code"),
             ])
+        let chrome = URL(fileURLWithPath: "/Applications/Google Chrome.app")
+        controller.installedBrowser = { $0 == "Google Chrome" ? chrome : nil }
+        var drafts = [URL]()
+        controller.openBrowser = { url, selected in
+            guard let url, url.host == "calendar.google.com", selected == chrome else {
+                throw Failure("Unexpected calendar target")
+            }
+            drafts.append(url)
+            return app
+        }
+        func calendarTurn(_ phrase: String) async throws {
+            try await say(phrase)
+            let start = ContinuousClock.now
+            while controller.planning && start.duration(to: .now) < .seconds(42) {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            print(controller.status, start.duration(to: .now))
+        }
+        controller.voice()
+        try await calendarTurn("Open Chrome and create an event in my calendar")
+        guard controller.status.contains("?"), drafts.isEmpty else {
+            throw Failure("Missing calendar question")
+        }
+        try await calendarTurn("Tomorrow at ten thirty A M, call it Project check in")
+        guard case .calendar(let draft) = controller.browserReview?.command,
+            draft.title.lowercased().contains("project"), draft.minutes == 30,
+            Calendar.current.isDateInTomorrow(draft.start),
+            Calendar.current.component(.hour, from: draft.start) == 10,
+            Calendar.current.component(.minute, from: draft.start) == 30, drafts.isEmpty
+        else { throw Failure("Incorrect calendar draft") }
+        controller.approveBrowser(controller.operation)
+        try await until { controller.recording }
+        try check(drafts.count == 1)
+        controller.stop()
+        if case .answer = try await plan("Don't create a calendar event.") {
+        } else {
+            failed.append("calendar negation")
+        }
         if case .act(.browser(.search(let query, .youtube))) = try await plan(
             "Show me some piano tutorials over on YouTube"), query.lowercased().contains("piano")
         {

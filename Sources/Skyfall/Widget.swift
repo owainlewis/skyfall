@@ -196,7 +196,7 @@ struct Widget: View {
                     .onChange(of: state.useTerra) {
                         UserDefaults.standard.set(state.useTerra, forKey: "terraChat")
                     }
-                    .toggleStyle(.switch).controlSize(.small).disabled(state.busy && !state.recording)
+                    .toggleStyle(.switch).controlSize(.small)
                     .help(
                         "Send unfamiliar commands, the app name and recent context to OpenAI Terra. Window images always require separate permission."
                     )
@@ -308,7 +308,11 @@ struct Widget: View {
                     .borderedProminent)
             }
             if let review = state.browserReview {
-                Button("Approve in browser") { state.approveBrowser(review.offer.id) }.buttonStyle(
+                let title =
+                    if case .calendar = review.command { "Open Google Calendar draft" } else {
+                        "Approve in browser"
+                    }
+                Button(title) { state.approveBrowser(review.offer.id) }.buttonStyle(
                     .borderedProminent)
             }
             if let sharing = state.sharing, !state.planning {

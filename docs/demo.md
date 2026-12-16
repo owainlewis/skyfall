@@ -21,6 +21,8 @@ Run this on the same Mac, build, microphone and browser profile you will use on 
 | Mute | The microphone closes and context clears |
 | Turn on Terra AI and optionally the speaker. Unmute and ask “Tell me about the piano” | A short answer appears. Wait for Listening before the next question |
 | “How many keys does it usually have?” | The answer refers to a piano |
+| “Open Chrome and create an event in my calendar” | One question asks for the missing details. Keep the current app active |
+| “Tomorrow at ten thirty AM, call it Project check-in” | Check the Chrome draft, date and 30-minute duration. Mute to cancel without sending to Google |
 | “Open VS Code” | Review the proposed app name if Terra resolves an alias. Only approve an installed app you recognize |
 | Focus a static public page and ask “What can you see?” | Check the app and contents, then share the window once. Verify the answer against the page |
 | “Click the first one” | Approve a fresh observation. Inspect the marker. Approve only a harmless, correct link |

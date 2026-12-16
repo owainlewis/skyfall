@@ -38,6 +38,9 @@ final class Controller: ObservableObject {
         if planning || openingBrowser { return "Working…" }
         return busy ? "Waiting for approval" : "Working…"
     }
+    private var speechFailures = 0
+    private var interpreting: TextOffer?
+    private var interactedDuringRequest = false
     private var speechTarget: Target?
     var listeningInFrontApp: Bool { listening && speechTarget == front() }
     private var pause: Task<Void, Never>?
@@ -58,6 +61,7 @@ final class Controller: ObservableObject {
 
     func stop() {
         micOn = false
+        speechFailures = 0
         selectedBrowser = nil
         forget?.cancel()
         conversation = Conversation()
@@ -68,6 +72,8 @@ final class Controller: ObservableObject {
 
     private func resetOperation() {
         voiceReply.stop()
+        interpreting = nil
+        interactedDuringRequest = false
         if launchReview != nil { launchReview = nil }
         operation = UUID()
         if planning { planning = false }
@@ -119,6 +125,10 @@ final class Controller: ObservableObject {
 
     func interrupted() {
         guard busy, !preparing else { return }
+        if let interpreting, interpreting.target == front() {
+            interactedDuringRequest = true
+            return
+        }
         if recording && listeningInFrontApp && pausePhrase == nil { return }
         if micOn { complete("Ready in " + (front()?.name ?? "the active app")) } else { stop() }
     }
@@ -152,10 +162,28 @@ final class Controller: ObservableObject {
                         if self.recording { self.heard(words, id: id) }
                     case .final(let words):
                         self.submitSpeech(words)
-                    case .failed(let message): self.fail(Failure(message))
+                    case .failed(let message): self.recoverSpeech(message)
                     }
                 }
             } catch { if self.operation == id { self.fail(error) } }
+        }
+    }
+
+    // Never replay an interrupted utterance. Discard its callbacks before reopening the stream.
+    private func recoverSpeech(_ message: String) {
+        guard micOn, !preparing, speechFailures < 3 else {
+            fail(Failure(message + " Mic off. Unmute to retry."))
+            return
+        }
+        resetOperation()
+        let id = operation
+        let delay = 100 << speechFailures
+        speechFailures += 1
+        status = "Speech interrupted. Reconnecting…"
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard !Task.isCancelled, let self, self.operation == id, self.micOn else { return }
+            self.startListening(browser: self.sessionBrowser, outcome: "Listening again. Please repeat that.")
         }
     }
 
@@ -199,8 +227,9 @@ final class Controller: ObservableObject {
     }
 
     private func submitSpeech(_ words: String) {
+        speechFailures = 0
         guard front() == speechTarget else {
-            fail(Window.changed)
+            complete(Window.changed.message)
             return
         }
         let action = try? Commands.parse(words)
@@ -226,6 +255,24 @@ final class Controller: ObservableObject {
 
     private func navigate(_ command: BrowserCommand, original: String, browser: URL? = nil) {
         let id = operation
+        let selected: URL?
+        if case .calendar(let draft) = command {
+            do { try draft.validateTime() } catch {
+                fail(error)
+                return
+            }
+            if let name = draft.browser {
+                guard let app = installedBrowser(name) else {
+                    fail(Failure("Couldn’t find the requested browser. Try the default browser."))
+                    return
+                }
+                selected = app
+            } else {
+                selected = nil
+            }
+        } else {
+            selected = browser
+        }
         let previous = lastSite.flatMap { $0.0 == front() && $0.2 > .now ? $0.1 : nil }
         let destination = command.destination(previous: previous)
         if command != .open && destination.url == nil {
@@ -240,7 +287,7 @@ final class Controller: ObservableObject {
         pending = Task {
             do {
                 try Task.checkCancellation()
-                let app = try await openBrowser(destination.url, browser)
+                let app = try await openBrowser(destination.url, selected)
                 guard operation == id, !Task.isCancelled else { return }
                 // Launch Services may complete just before the browser becomes active.
                 if micOn {
@@ -251,8 +298,14 @@ final class Controller: ObservableObject {
                 }
                 remember(original, "Sent to " + app.name + ": " + command.description, in: app)
                 lastSite = destination.site.map { (app, $0, .now.advanced(by: .seconds(120))) }
-                let message = "Sent to " + app.name + " · " + command.description
-                complete(message, browser: front() == app ? browser : nil)
+                let message: String
+                if case .calendar = command {
+                    message =
+                        "Sent draft to " + app.name + ". Check the account and click Save in Google Calendar."
+                } else {
+                    message = "Sent to " + app.name + " · " + command.description
+                }
+                complete(message, browser: front() == app ? selected : nil)
             } catch {
                 if operation == id {
                     input = original
@@ -279,6 +332,8 @@ final class Controller: ObservableObject {
                 } else {
                     self.startListening(browser: self.sessionBrowser, outcome: self.status)
                 }
+            } else if self.micOn && self.listening {
+                self.recoverSpeech("Speech timed out.")
             } else {
                 self.fail(Failure("Timed out. Try again."))
             }
@@ -305,7 +360,9 @@ final class Controller: ObservableObject {
         } catch {
             // Natural phrases can begin with a local verb without being a
             // complete native command. Do not forward paths or malformed input.
-            if useTerra, Commands.safe(command), !command.contains(where: { "/:@".contains($0) }) {
+            let checked = command.replacingOccurrences(
+                of: #"(?<=\d):(?=\d{2}\b)"#, with: "", options: .regularExpression)
+            if useTerra, Commands.safe(command), !checked.contains(where: { "/:@".contains($0) }) {
                 offer(command, target: target)
             } else {
                 input = command
@@ -423,18 +480,20 @@ final class Controller: ObservableObject {
     struct BrowserReview {
         let offer: TextOffer
         let command: BrowserCommand
+        let window: Window?
     }
 
     @Published var textOffer: TextOffer?
     @Published var browserReview: BrowserReview?
     @Published var useTerra = false {
         didSet {
-            let resume = micOn && recording
-            stop()
-            if resume {
-                voice()
+            forget?.cancel()
+            conversation = Conversation()
+            if micOn {
+                startListening(browser: sessionBrowser)
                 return
             }
+            stop()
             status =
                 useTerra
                 ? "Terra conversation · Commands and recent context go to OpenAI. Images require approval."
@@ -533,6 +592,7 @@ final class Controller: ObservableObject {
     func askTerra(_ id: UUID) {
         guard let offer = textOffer, offer.id == id, operation == id else { return }
         textOffer = nil
+        interpreting = offer
         let screenOption = sharing
         sharing = nil
         planning = true
@@ -542,14 +602,25 @@ final class Controller: ObservableObject {
             do {
                 try Task.checkCancellation()
                 let text = useTerra ? try conversation.prompt(offer.prompt, in: offer.target) : offer.prompt
-                let result = try await planner.plan(PlanRequest(prompt: text, png: nil))
+                let request = PlanRequest(prompt: text, png: nil)
+                let result = try await planner.plan(request)
                 guard operation == id, !Task.isCancelled else { return }
                 guard front() == offer.target else { throw Window.changed }
                 if let window = screenOption?.window, try currentWindow(window.target) != window {
                     throw Window.changed
                 }
+                interpreting = nil
                 planning = false
-                switch try Proposal.decodeText(result) {
+                let proposal = try Proposal.decodeText(result, zone: request.zone)
+                if interactedDuringRequest {
+                    // Answers and new, explicitly reviewed browser requests do not
+                    // act on a focus or selection that may have changed.
+                    switch proposal {
+                    case .answer, .act(.browser): break
+                    default: throw Window.changed
+                    }
+                }
+                switch proposal {
                 case .observe:
                     guard let screenOption else { throw Failure("Focus a visible window and try again.") }
                     sharing = screenOption
@@ -560,8 +631,13 @@ final class Controller: ObservableObject {
                     status = "Terra · Open " + name + "?"
                     timeout(id, seconds: 30)
                 case .act(.browser(let command)):
-                    browserReview = BrowserReview(offer: offer, command: command)
+                    if case .calendar(let draft) = command { try draft.validateTime() }
+                    browserReview = BrowserReview(
+                        offer: offer, command: command, window: screenOption?.window)
                     status = "Terra · " + command.description
+                    if case .calendar = command {
+                        status += ". Opening shares these details with Google. Save in Calendar to create."
+                    }
                     timeout(id, seconds: 30)
                 case .act(let action):
                     guard let target = offer.target else { throw Window.changed }
@@ -582,6 +658,10 @@ final class Controller: ObservableObject {
     func approveBrowser(_ id: UUID) {
         guard let review = browserReview, review.offer.id == id, id == operation else { return }
         guard front() == review.offer.target else {
+            fail(Window.changed)
+            return
+        }
+        if let window = review.window, (try? currentWindow(window.target)) != window {
             fail(Window.changed)
             return
         }

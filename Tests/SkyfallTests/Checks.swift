@@ -216,6 +216,7 @@ import SwiftUI
         let id = state.operation
         state.hide()
         try check(hidden && id != state.operation)
+        try await calendarChecks()
         try await adversarial()
         try await browserChecks()
         try await intentChecks()
