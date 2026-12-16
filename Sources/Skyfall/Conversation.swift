@@ -32,6 +32,8 @@ struct Conversation {
 @MainActor final class VoiceReply {
     private var synthesizer: AVSpeechSynthesizer?
 
+    var speaking: Bool { synthesizer?.isSpeaking == true }
+
     func say(_ text: String) {
         stop()
         let voice = AVSpeechSynthesizer()

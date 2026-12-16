@@ -11,7 +11,7 @@ make test
 make run
 ```
 
-Quit any older copy using the power button before testing a rebuilt panel. Use **Talk**, say “Open Calculator”, then pause. The same shortcut, **Control + Option + Space**, starts and finishes speech.
+Quit any older copy using the power button before testing a rebuilt panel. Use **Unmute**, say “Open Calculator”, then pause. The same shortcut, **Control + Option + Space**, unmutes and mutes the mic.
 
 ## Before opening a pull request
 

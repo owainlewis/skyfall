@@ -144,11 +144,11 @@ import SwiftUI
         state.endEditing = {}
         let speech = FakeSpeech()
         state.speech = speech
-        try check(state.talkTitle == "Talk")
+        try check(state.talkTitle == "Unmute")
         state.voice()
-        try check(state.preparing && state.talkTitle == "Starting…")
+        try check(state.preparing && state.talkTitle == "Mute")
         try await until { speech.emit != nil }
-        try check(state.talkTitle == "Listening" && state.recording)
+        try check(state.talkTitle == "Mute" && state.recording)
         let late = speech.emit
         try check(late != nil)
         late?(.partial("enter"))
@@ -159,15 +159,17 @@ import SwiftUI
         state.voice()
         try await until { speech.emit != nil }
         state.voice()
-        try check(speech.finished && state.talkTitle == "Finishing…")
+        try check(!state.listening && state.talkTitle == "Unmute")
+        speech.emit?(.final("zoom in"))
+        try check(sent.count == 1)
         state.voice()
-        try check(state.listening && !state.recording)
-        speech.emit?(.final("zoom in"))
-        speech.emit?(.final("zoom in"))
+        try await until { state.recording }
+        let first = speech.emit!
+        first(.final("zoom in"))
+        first(.final("zoom in"))
         try check(sent == [.scroll(up: true), .key(.zoomIn)])
         state.pauseDelay = .milliseconds(5)
-        for phrase in ["zoom out", "Open Calculator", "type hello"] {
-            state.voice()
+        for phrase in ["zoom out", "Open Calculator", "press left"] {
             try await until { state.recording }
             let emit = speech.emit!
             let count = sent.count
@@ -176,18 +178,16 @@ import SwiftUI
             try check(state.listening && sent.count == count)
             emit(.final(phrase))
             emit(.final(phrase))
-            try check(sent.count == count + 1 && !state.listening)
+            try check(sent.count == count + 1 && state.listening)
         }
-        state.voice()
         try await until { state.recording }
         speech.emit?(.final("zoom out"))
         try check(sent.count == 6 && sent.last == .key(.zoomOut))
-        state.voice()
         try await until { state.recording }
         speech.emit?(.partial("What can you see?"))
         try await until { !state.recording }
         speech.emit?(.final("What can you see?"))
-        try check(!state.listening && state.textOffer != nil && sent.count == 6)
+        try check(state.listening && state.status.contains("Terra") && sent.count == 6)
         state.stop()
         try Terra.verifyTools(["data": [JSON]()], disabled: [])
         let disabled: JSON = ["name": "fixture", "runtimeStatus": "disabled", "tools": JSON()]
@@ -203,7 +203,7 @@ import SwiftUI
         state.voice()
         try await until { !state.listening }
         try check(!state.listening && state.status == "Microphone denied")
-        try check(state.talkTitle == "Talk" && !state.preparing)
+        try check(state.talkTitle == "Unmute" && !state.preparing)
         state.input = "open /tmp"
         state.submit()
         try check(state.input == "open /tmp" && sent.count == 6)

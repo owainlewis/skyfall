@@ -1,12 +1,12 @@
 # Skyfall
 
-**Control your Mac by voice.** Say “Open browser”, “Go to YouTube” and “Search for Claude videos” in a single Talk session. Turn on Terra AI for questions and follow-ups. Use the speaker button to hear answers.
+**Control your Mac by voice.** Say “Open browser”, “Go to YouTube” and “Search for Claude videos” in one continuous session. Turn on Terra AI for questions and follow-ups. Use the speaker button to hear answers.
 
 [![CI](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml/badge.svg)](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml)
 [![Nightly](https://github.com/owainlewis/skyfall/actions/workflows/nightly.yml/badge.svg)](https://github.com/owainlewis/skyfall/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-6558dd)](LICENSE)
 
-<img src="docs/panel.png" width="500" alt="The Skyfall Mac widget shows Talk beside the Control, Option and Space keys.">
+<img src="docs/panel.png" width="500" alt="The Skyfall Mac widget shows Unmute beside the Control, Option and Space keys.">
 
 [Download nightly builds](https://github.com/owainlewis/skyfall/releases) · [Build from source](#install) · [How it works](ARCHITECTURE.md) · [Demo checklist](docs/demo.md) · [Contribute](CONTRIBUTING.md)
 
@@ -26,19 +26,19 @@ The screen planner is optional. Try your first command without a Codex account, 
 
 Skyfall stays visible beneath the menu bar. Drag its background if it covers what you need. Click the waveform menu item to bring it forward. You can also start with **“Open Google Chrome”** or the exact name of another installed HTTPS browser. Browser follow-ups stay in that browser.
 
-1. Click **Talk**, allow the microphone and wait for **Listening**. Say **“Open browser”** and pause for about a second.
-2. Wait for **Listening for another browser command**. Say **“Go to YouTube”**, then wait for the same cue and say **“Search for Claude videos”**.
-3. Click **Stop**. A browser follow-up times out after 15 seconds. Every utterance ends automatically. Tap **Listening** only if you want to submit early. Enter, closing a tab and model actions still require confirmation.
+1. Click **Unmute**, allow the microphone and wait for **Listening**. Say **“Open browser”** and pause for about a second.
+2. Wait for **Listening**. Say **“Go to YouTube”**, then wait for the same cue and say **“Search for Claude videos”**.
+3. Click **Mute**. Listening continues between commands until muted. Hide also mutes. Confirm spoken text insertion, Enter, tab closure and all model-proposed actions.
 
-You can also type a command and press Return. Opening an app or visiting a website works without Accessibility. For scrolling and tab controls, use **Open Settings** in the panel to allow Skyfall under Accessibility. **Show app** locates the exact copy to add. Reopen the app after granting access. Ad hoc builds can need fresh permission after replacement.
+While muted, type a command and press Return. Opening an app or visiting a website works without Accessibility. For scrolling and tab controls, use **Open Settings** in the panel to allow Skyfall under Accessibility. **Show app** locates the exact copy to add. Reopen the app after granting access. Ad hoc builds can need fresh permission after replacement.
 
 | Shortcut | Action |
 | --- | --- |
-| <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Space</kbd> | Press once to talk and pause to submit. Press again to submit early. |
+| <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Space</kbd> | Toggle continuous listening. Mute cancels the current request. |
 | <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>K</kbd> | Show or hide the panel |
 | <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Escape</kbd> | Stop the current request and discard pending work |
 
-On a Mac keyboard, **Control** is marked **⌃** or **ctrl**, and **Option** is marked **⌥** or **alt**. If another app uses the shortcut, use the Talk button.
+On a Mac keyboard, **Control** is marked **⌃** or **ctrl**, and **Option** is marked **⌥** or **alt**. If another app uses the shortcut, use the mic button.
 
 ## Install
 
@@ -72,9 +72,9 @@ This builds and verifies `.build/Skyfall.app`, closes outdated Skyfall processes
 
 | Symptom | Try this |
 | --- | --- |
-| Nothing happens when I press the shortcut | Click the menu bar waveform and choose **Talk**. Check for a shortcut conflict warning. |
+| Nothing happens when I press the shortcut | Click the menu bar waveform and choose **Unmute**. Check for a shortcut conflict warning. |
 | The mic never starts | Check [Microphone access](#permissions) and installed English (US) speech assets. On older Macs, check Speech Recognition and Dictation. |
-| Skyfall heard the wrong words | Press **Stop** before finishing. Try one short command or type it. Use the exact app name from Applications. |
+| Skyfall heard the wrong words | Press **Mute** to cancel. Try one short command or type it. Use the exact app name from Applications. |
 | Calculator opens but typing or scrolling fails | Allow Accessibility for the copy you are running. Focus a normal editable field or a scrollable view in the target app. |
 | A screen action stops during approval | Bring the window to the front and keep it still. A popup, caret or animation may invalidate the preview. |
 | Terra is unavailable | Check `codex login status` and [model access](#codex-terra). Ordinary commands still work. |
@@ -107,11 +107,11 @@ Grant only the features you need in **System Settings → Privacy & Security**. 
 
 ## Conversation
 
-**Terra AI** starts off. Skyfall remembers your choice and the speaker setting on this Mac. With it off, unrecognized commands offer a one-time **Ask Terra · text only** choice. Turn it on to automatically send unfamiliar requests, including missing app names, to OpenAI. Try “Tell me about the piano” followed by “How many keys does it have?” or “Open VS Code”. Confirm any proposed action. A model answer is informational. The speaker button uses the system voice for replies.
+**Terra AI** starts off. Skyfall remembers your choice and the speaker setting on this Mac. With it off, unrecognized typed commands offer a one-time **Ask Terra · text only** choice. Unrecognized speech gives a hint and keeps listening. Turn Terra AI on to automatically send unfamiliar requests, including missing app names, to OpenAI. Try “Tell me about the piano” followed by “How many keys does it have?” or “Open VS Code”. Confirm any proposed action. A model answer is informational. The speaker button uses the system voice for replies.
 
-Chat keeps the last four requests and results in memory for the same app, including recent website commands and answers about shared screens. **Stop** clears context. It also expires after two minutes of inactivity. Use Stop before changing subjects or switching accounts. Skyfall has no live feed of the browser, so name the site when in doubt. For “What can you see?” and “Click the first one”, expect a separate sharing prompt for each new image.
+Chat keeps the last four requests and results in memory for the same app, including recent website commands and answers about shared screens. **Mute** clears context. It also expires after two minutes of inactivity. Mute before changing subjects or switching accounts. Skyfall has no live feed of the browser, so name the site when in doubt. For “What can you see?” and “Click the first one”, expect a separate sharing prompt for each new image.
 
-During a browser follow-up, only browser, tab and scroll commands proceed automatically. Other speech stops the microphone and fills the text box for review. Keep playback muted when the mic is active. Nearby voices can be mistaken for commands. Do not dictate secrets.
+Speech pauses during planning, approvals and spoken replies. Wait for **Listening** before speaking again. Keep playback muted when the mic is active. Nearby voices can be mistaken for commands. Do not dictate secrets.
 
 ## Visual requests
 
@@ -157,7 +157,7 @@ On a synthetic 800 × 400 image, Terra proposed the center (600, 100) in 3.43 s 
 
 The 1280 × 800 synthetic verification benchmark measured 2.34 ms p50 and 2.55 ms p95 for 100 sRGB conversion and digest comparisons. This excludes screen capture. Re-encoding the same test frame as PNG previously took 8.01 ms p50 and 10.39 ms p95.
 
-In an eight-clip generated rehearsal, the interval from the last audio buffer to a final transcript, including automatic pause detection, ranged from 0.56 to 1.37 s. Terra requests took another 1.90 to 3.85 s where used. Browser and Accessibility actions in that rehearsal used simulated targets. See the [live checklist](docs/demo.md) to test the actual microphone, browser and permissions.
+In a continuous eight-clip generated rehearsal, the interval from the last audio buffer to a final transcript, including automatic pause detection, ranged from 0.53 to 1.23 s. Terra requests took another 1.88 to 4.42 s where used. Browser and Accessibility actions in that rehearsal used simulated targets. See the [live checklist](docs/demo.md) to test the actual microphone, browser and permissions.
 
 A separate generated “open Calculator” check reached a final transcript in 0.95 s after audio ended and confirmed the Calculator window came to the front. An additional synthetic “type hello world” sample was misheard and did not match a local command. Speech recognition can make mistakes. Live microphone to visible change and protected desktop automation still need a permissioned manual run.
 

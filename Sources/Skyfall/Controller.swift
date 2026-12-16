@@ -10,7 +10,7 @@ struct Failure: LocalizedError {
 final class Controller: ObservableObject {
     @Published var focus = UUID()
     @Published var input = ""
-    @Published var status = "Click Talk and say “Open browser”. Pause to run. Stop ends listening."
+    @Published var status = "Unmute once, then speak. Pause between commands."
     @Published var listening = false
     @Published var shortcutWarning = ""
     @Published private(set) var needsAccessibility = false
@@ -27,10 +27,16 @@ final class Controller: ObservableObject {
     private var timer: Task<Void, Never>?
     @Published private(set) var recording = false
     @Published private(set) var preparing = false
-    var talkTitle: String {
+    @Published private(set) var micOn = false
+    var talkTitle: String { micOn ? "Mute" : "Unmute" }
+    var micStatus: String {
+        if !micOn { return "Mic off" }
         if preparing { return "Starting…" }
         if recording { return "Listening" }
-        return listening ? "Finishing…" : "Talk"
+        if listening { return "Transcribing…" }
+        if voiceReply.speaking { return "Speaking" }
+        if planning || openingBrowser { return "Working…" }
+        return busy ? "Waiting for approval" : "Working…"
     }
     private var speechTarget: Target?
     var listeningInFrontApp: Bool { listening && speechTarget == front() }
@@ -38,22 +44,26 @@ final class Controller: ObservableObject {
     private var pausePhrase: String?
     private var heardDictation = false
     private var lastSound: ContinuousClock.Instant?
-    private var autoFinishing = false
-    private var followUp = false
     private var lastSite: (Target, BrowserCommand.Site, ContinuousClock.Instant)?
     func clearSite() { lastSite = nil }
     var pauseDelay: Duration = .milliseconds(850)
     var openBrowser: (URL?, URL?) async throws -> Target = BrowserCommand.openDefault
     var installedBrowser: (String) -> URL? = BrowserCommand.installedBrowser
-    private var sessionBrowser: URL?
+    private var selectedBrowser: (Target, URL)?
+    private var sessionBrowser: URL? {
+        guard let (target, url) = selectedBrowser, target == front() else { return nil }
+        return url
+    }
     @Published private(set) var openingBrowser = false
 
     func stop() {
+        micOn = false
+        selectedBrowser = nil
         forget?.cancel()
         conversation = Conversation()
         lastSite = nil
         resetOperation()
-        status = "Stopped"
+        status = "Muted"
     }
 
     private func resetOperation() {
@@ -67,9 +77,6 @@ final class Controller: ObservableObject {
         if submission != nil { submission = nil }
         if sharing != nil { sharing = nil }
         if openingBrowser { openingBrowser = false }
-        autoFinishing = false
-        followUp = false
-        sessionBrowser = nil
         pause?.cancel()
         pause = nil
         pausePhrase = nil
@@ -91,27 +98,44 @@ final class Controller: ObservableObject {
     }
 
     func voice() {
-        if listening {
-            guard recording else { return }
-            pause?.cancel()
-            recording = false
-            status = "Finishing on-device transcription…"
-            timeout(operation, seconds: 6)
-            speech.finish()
+        if micOn {
+            stop()
             return
         }
+        micOn = true
         startListening()
     }
 
-    private func startListening(followUp: Bool = false, browser: URL? = nil) {
+    // Session intent is independent of each short recognition stream. A mute
+    // invalidates both the active turn and any pending request to reopen audio.
+    private func complete(_ message: String, browser: URL? = nil) {
+        if micOn {
+            startListening(browser: browser, outcome: message)
+        } else {
+            resetOperation()
+            status = message
+        }
+    }
+
+    func interrupted() {
+        guard busy, !preparing else { return }
+        if recording && listeningInFrontApp && pausePhrase == nil { return }
+        if micOn { complete("Ready in " + (front()?.name ?? "the active app")) } else { stop() }
+    }
+
+    private func startListening(browser: URL? = nil, outcome: String? = nil) {
+        guard micOn else { return }
         resetOperation()
-        self.followUp = followUp
-        sessionBrowser = browser
+        if let browser, let active = front() {
+            selectedBrowser = (active, browser)
+        } else if sessionBrowser == nil {
+            selectedBrowser = nil
+        }
         let id = operation
         speechTarget = front()
         preparing = true
         listening = true
-        status = "Checking on-device English speech…"
+        status = outcome ?? "Say a command, then pause."
         pending = Task { [weak self] in
             guard let self, self.operation == id else { return }
             do {
@@ -121,17 +145,13 @@ final class Controller: ObservableObject {
                     case .ready:
                         self.preparing = false
                         self.recording = true
-                        self.status =
-                            followUp
-                            ? "Listening for another browser command · Stop to end"
-                            : "Listening… Speak, then pause to run."
-                        self.timeout(id, seconds: followUp ? 15 : 30)
+                        self.timeout(id, seconds: 45)
                     case .sound:
                         if self.recording { self.lastSound = .now }
                     case .partial(let words):
                         if self.recording { self.heard(words, id: id) }
                     case .final(let words):
-                        self.submitSpeech(words, automatic: self.recording || self.autoFinishing)
+                        self.submitSpeech(words)
                     case .failed(let message): self.fail(Failure(message))
                     }
                 }
@@ -141,7 +161,7 @@ final class Controller: ObservableObject {
 
     // A stable partial can request finalization. Only the final result can navigate.
     private func heard(_ words: String, id: UUID) {
-        let message = "Hearing “" + String(words.prefix(160)) + "” · Pause to run"
+        let message = "“" + String(words.prefix(160)) + "”"
         if status != message { status = message }
         // Start endpoint detection independently of the command grammar.
         // Punctuation changes during silence should not extend the wait.
@@ -164,7 +184,6 @@ final class Controller: ObservableObject {
                 guard !Task.isCancelled, self.operation == id, self.recording else { return }
             }
             self.recording = false
-            self.autoFinishing = true
             self.status = "Finishing on-device transcription…"
             self.timeout(id, seconds: 6)
             self.speech.finish()
@@ -179,20 +198,13 @@ final class Controller: ObservableObject {
         }
     }
 
-    private func submitSpeech(_ words: String, automatic: Bool) {
+    private func submitSpeech(_ words: String) {
         guard front() == speechTarget else {
             fail(Window.changed)
             return
         }
         let action = try? Commands.parse(words)
         input = words
-        // Browser playback can be picked up by the automatically reopened mic.
-        // It must not start an app, type text, submit a form or initiate a model call.
-        if automatic && followUp && !browserFollowUp(action) {
-            resetOperation()
-            status = "Browser listening ended. Review this other request before pressing Run."
-            return
-        }
         if heardDictation {
             guard case .type = action else {
                 fail(Failure("Dictation changed. Review the text before running it."))
@@ -203,18 +215,16 @@ final class Controller: ObservableObject {
             fail(Failure("The final words changed. Check the text before running it."))
             return
         }
-        if automatic, case .launch(let name) = action, let browser = installedBrowser(name) {
+        if case .launch(let name) = action, let browser = installedBrowser(name) {
             input = ""
             resetOperation()
-            navigate(.open, original: words, resume: true, browser: browser)
+            navigate(.open, original: words, browser: browser)
             return
         }
-        let resume: Bool
-        if case .browser = action { resume = true } else { resume = followUp }
-        submit(resume: automatic && resume, browser: sessionBrowser)
+        submit(browser: sessionBrowser)
     }
 
-    private func navigate(_ command: BrowserCommand, original: String, resume: Bool, browser: URL? = nil) {
+    private func navigate(_ command: BrowserCommand, original: String, browser: URL? = nil) {
         let id = operation
         let previous = lastSite.flatMap { $0.0 == front() && $0.2 > .now ? $0.1 : nil }
         let destination = command.destination(previous: previous)
@@ -233,7 +243,7 @@ final class Controller: ObservableObject {
                 let app = try await openBrowser(destination.url, browser)
                 guard operation == id, !Task.isCancelled else { return }
                 // Launch Services may complete just before the browser becomes active.
-                if resume {
+                if micOn {
                     for _ in 0..<60 where front() != app {
                         try await Task.sleep(for: .milliseconds(50))
                         guard operation == id, !Task.isCancelled else { return }
@@ -241,12 +251,8 @@ final class Controller: ObservableObject {
                 }
                 remember(original, "Sent to " + app.name + ": " + command.description, in: app)
                 lastSite = destination.site.map { (app, $0, .now.advanced(by: .seconds(120))) }
-                if resume && front() == app {
-                    startListening(followUp: true, browser: browser)
-                } else {
-                    resetOperation()
-                    status = "Sent to " + app.name + " · " + command.description
-                }
+                let message = "Sent to " + app.name + " · " + command.description
+                complete(message, browser: front() == app ? browser : nil)
             } catch {
                 if operation == id {
                     input = original
@@ -256,14 +262,23 @@ final class Controller: ObservableObject {
         }
     }
 
-    func timeout(_ id: UUID, seconds: Int) {
+    func timeout(_ id: UUID, seconds: Int, deferActive: Bool = true) {
         timer?.cancel()
         timer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, let self, self.operation == id else { return }
-            if self.followUp && self.recording {
-                self.stop()
-                self.status = "Browser voice session ended. Click Talk to start again."
+            if self.micOn && self.recording {
+                let recent = self.lastSound.map { $0.duration(to: .now) < .milliseconds(750) } ?? false
+                if deferActive && (self.pausePhrase != nil || recent) {
+                    self.timeout(id, seconds: 10, deferActive: false)
+                } else if self.pausePhrase != nil {
+                    self.pause?.cancel()
+                    self.recording = false
+                    self.timeout(id, seconds: 6)
+                    self.speech.finish()
+                } else {
+                    self.startListening(browser: self.sessionBrowser, outcome: self.status)
+                }
             } else {
                 self.fail(Failure("Timed out. Try again."))
             }
@@ -273,7 +288,7 @@ final class Controller: ObservableObject {
     var front: () -> Target? = { Target.front }
     var perform: (Action, Target?, Approval?, @escaping (Error?) -> Void) throws -> Void = Desktop.perform
 
-    func submit(resume: Bool = false, browser: URL? = nil) {
+    func submit(browser: URL? = nil) {
         guard !input.isEmpty else { return }
         let command = input
         resetOperation()
@@ -300,7 +315,12 @@ final class Controller: ObservableObject {
         }
         do {
             if case .browser(let request) = action {
-                navigate(request, original: command, resume: resume, browser: browser)
+                navigate(request, original: command, browser: browser)
+                return
+            }
+            if micOn, case .type = action {
+                guard let target else { throw Window.changed }
+                try confirm(action, target: target)
                 return
             }
             if action == .key(.enter) || action == .key(.closeTab) {
@@ -322,18 +342,16 @@ final class Controller: ObservableObject {
                     return
                 }
                 if case .type = action {
-                    self.status = "Inserted text."
+                    self.complete("Inserted text.", browser: browser)
                     return
                 }
                 if case .launch(let name) = action {
-                    self.status = "Opened " + name + " · Click Talk for another command."
+                    self.status = "Opened " + name
                 } else {
                     self.status = "Sent · " + action.description
                 }
                 self.remember(command, action.description, in: self.front())
-                if resume && self.front() == target {
-                    self.startListening(followUp: true, browser: browser)
-                }
+                if self.micOn { self.complete(self.status, browser: self.front() == target ? browser : nil) }
             }
         } catch is Desktop.AppNotFound {
             guard operation == id else { return }
@@ -368,8 +386,8 @@ final class Controller: ObservableObject {
                 if let error {
                     self.fail(error)
                 } else {
-                    self.stop()
-                    self.status = "Sent to " + target.name
+                    self.clearSite()
+                    self.complete("Sent to " + target.name)
                 }
             }
         } catch { fail(error) }
@@ -387,7 +405,9 @@ final class Controller: ObservableObject {
     @Published var sharing: Sharing?
     @Published var review: Review?
     @Published var planning = false
-    var supervised: Bool { !conversation.isEmpty || busy || (speakReplies && status.hasPrefix("Terra · ")) }
+    var supervised: Bool {
+        micOn || !conversation.isEmpty || busy || (speakReplies && status.hasPrefix("Terra · "))
+    }
     var busy: Bool {
         launchReview != nil || openingBrowser || textOffer != nil || browserReview != nil || planning
             || submission != nil
@@ -409,7 +429,12 @@ final class Controller: ObservableObject {
     @Published var browserReview: BrowserReview?
     @Published var useTerra = false {
         didSet {
+            let resume = micOn && recording
             stop()
+            if resume {
+                voice()
+                return
+            }
             status =
                 useTerra
                 ? "Terra conversation · Commands and recent context go to OpenAI. Images require approval."
@@ -448,6 +473,21 @@ final class Controller: ObservableObject {
         remember(command, text, in: target)
         status = "Terra · " + text
         if speakReplies { speak(text) }
+        guard micOn else { return }
+        if !speakReplies {
+            complete(status)
+            return
+        }
+        let id = operation
+        pending = Task { [weak self] in
+            // Do not transcribe our own spoken answer.
+            repeat {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled, self?.operation == id else { return }
+            } while self?.voiceReply.speaking == true
+            guard let self, self.micOn else { return }
+            self.complete(self.status)
+        }
     }
 
     func approveLaunch(_ id: UUID) {
@@ -468,12 +508,18 @@ final class Controller: ObservableObject {
                     self.resetOperation()
                     self.status = "Opened " + review.name
                     self.remember(review.offer.prompt, self.status, in: self.front())
+                    self.complete(self.status)
                 }
             }
         } catch { fail(error) }
     }
 
     func offer(_ command: String, target: Target?) {
+        if micOn && !useTerra {
+            complete(
+                "Couldn’t match “" + String(command.prefix(90)) + "”. Enable Terra AI for natural language.")
+            return
+        }
         let offer = TextOffer(id: operation, prompt: command, target: target)
         textOffer = offer
         if let target, let window = try? currentWindow(target) {
@@ -540,7 +586,7 @@ final class Controller: ObservableObject {
             return
         }
         browserReview = nil
-        navigate(review.command, original: review.offer.prompt, resume: false)
+        navigate(review.command, original: review.offer.prompt, browser: sessionBrowser)
     }
 
     private func confirm(_ action: Action, target: Target) throws {
@@ -550,6 +596,7 @@ final class Controller: ObservableObject {
         submission = try Approval(id: operation, window: currentWindow(target), focus: focused(target))
         pendingInput = action
         switch action {
+        case .type(let text): status = "Insert “\(text)” in \(target.name)?"
         case .key(.enter): status = "Press Enter in \(target.name)? This may submit a form or run a command."
         case .key(.closeTab):
             status = "Close the current tab in \(target.name)? The last tab may close the window."
@@ -562,6 +609,15 @@ final class Controller: ObservableObject {
         guard let app = NSRunningApplication(processIdentifier: target.pid)?.bundleURL else { return false }
         return NSWorkspace.shared.urlsForApplications(toOpen: URL(string: "https://example.com")!)
             .contains { $0.standardizedFileURL == app.standardizedFileURL }
+    }
+
+    var confirmationTitle: String {
+        switch pendingInput {
+        case .type: return "Confirm insertion"
+        case .key(.enter): return "Confirm Enter"
+        case .key(.closeTab): return "Close tab"
+        default: return "Confirm " + pendingInput.description
+        }
     }
 
     private(set) var pendingInput = Action.key(.enter)
@@ -607,8 +663,7 @@ final class Controller: ObservableObject {
                     answer(text, to: sharing.prompt, in: frame.window.target)
                 case .observe: throw Failure("Unexpected second capture request.")
                 case .done:
-                    stop()
-                    status = "Model reports completion."
+                    complete("Model reports completion.")
                 }
             } catch { if id == operation { fail(error) } }
         }
@@ -645,7 +700,7 @@ final class Controller: ObservableObject {
                             self.remember(
                                 review.request.prompt, "Sent " + review.action.description, in: window.target)
                         }
-                        self.status = "Sent to " + window.target.name
+                        self.complete("Sent to " + window.target.name)
                     }
                 }
             } catch { if id == operation { fail(error) } }
@@ -672,8 +727,13 @@ final class Controller: ObservableObject {
     }
 
     func fail(_ error: Error) {
-        stop()
-        status = error.localizedDescription
+        if micOn && !listening {
+            input = ""
+            complete(error.localizedDescription)
+        } else {
+            stop()
+            status = error.localizedDescription
+        }
         showPanel()
     }
 }

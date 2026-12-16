@@ -28,7 +28,8 @@ extension Checks {
         let google = BrowserCommand.search("C++ & Swift #1", nil).destination(previous: nil)
         try check(
             google.url?.absoluteString == "https://www.google.com/search?q=C%2B%2B%20%26%20Swift%20%231")
-        let state = Controller()
+        let fixture = Fixture()
+        let state = Controller(planner: fixture)
         let speech = FakeSpeech()
         let browser = Target(pid: 123, name: "Test Browser")
         var target = Target(pid: 456, name: "Initial")
@@ -93,7 +94,8 @@ extension Checks {
         speech.emit?(.partial("Can you open Antigravity?"))
         try await until { !state.recording }
         speech.emit?(.final("Can you open Antigravity?"))
-        try check(hidden == 0 && !state.listening && state.status.contains("Antigravity"))
+        try check(hidden == 0 && state.listening && state.status.contains("Antigravity"))
+        state.stop()
         state.openBrowser = { _, _ in browser }
         state.input = "go to youtube.com"
         state.submit()
@@ -109,10 +111,14 @@ extension Checks {
             target = browser
             return browser
         }
+        state.useTerra = true
         state.voice()
         try await until { state.recording }
         speech.emit?(.final("Open Google Chrome."))
         try await until { state.recording }
+        fixture.response = #"{"action":"answer","text":"Test response."}"#
+        speech.emit?(.final("Tell me about browsers"))
+        try await until { state.recording && state.status.contains("Test response") }
         speech.emit?(.final("Go to YouTube.com."))
         try await until { state.recording }
         try check(visits.map { $0?.absoluteString } == [nil, "https://youtube.com"] && hidden == 0)

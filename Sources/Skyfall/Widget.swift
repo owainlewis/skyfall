@@ -107,7 +107,7 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
         // A system permission sheet temporarily activates another app.
         // The controller still rechecks the original target before submission.
         state.clearSite()
-        if state.busy && !state.preparing { state.stop() }
+        state.interrupted()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -196,7 +196,7 @@ struct Widget: View {
                     .onChange(of: state.useTerra) {
                         UserDefaults.standard.set(state.useTerra, forKey: "terraChat")
                     }
-                    .toggleStyle(.switch).controlSize(.small).disabled(state.busy)
+                    .toggleStyle(.switch).controlSize(.small).disabled(state.busy && !state.recording)
                     .help(
                         "Send unfamiliar commands, the app name and recent context to OpenAI Terra. Window images always require separate permission."
                     )
@@ -209,8 +209,10 @@ struct Widget: View {
                     state.speakReplies ? "Mute spoken answers" : "Speak Terra’s answers"
                 )
                 .accessibilityLabel(state.speakReplies ? "Mute spoken answers" : "Speak Terra’s answers")
-                Button("Stop", role: .destructive) { state.stop() }.help("Stop · Control + Option + Escape")
-                    .disabled(!state.supervised)
+                if state.supervised && !state.micOn {
+                    Button("Clear") { state.stop() }.help(
+                        "Cancel and clear context · Control + Option + Escape")
+                }
                 Button {
                     state.hide()
                 } label: {
@@ -226,54 +228,50 @@ struct Widget: View {
                 Button {
                     state.voice()
                 } label: {
-                    Label(state.talkTitle, systemImage: state.recording ? "waveform" : "mic.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 130, height: 40)
+                    Label(state.talkTitle, systemImage: state.micOn ? "mic.slash.fill" : "mic.fill")
+                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 112, height: 40)
                         .background(
-                            (state.recording ? Color.red : .indigo).gradient,
+                            (state.micOn ? Color.red : .indigo).gradient,
                             in: RoundedRectangle(cornerRadius: 10)
                         )
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain)
-                    .disabled(state.listening && !state.recording)
-                    .accessibilityLabel(state.talkTitle)
-                    .help("Pause to run automatically. Tap again to submit early. Stop cancels.")
-                if !state.shortcutWarning.contains("Option + Space") {
-                    Text("or").foregroundStyle(.secondary)
+                }.buttonStyle(.plain).accessibilityLabel(state.talkTitle)
+                    .help(
+                        "Control + Option + Space toggles continuous listening. Mute cancels the current request."
+                    )
+                VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        ForEach(["Control", "Option", "Space"], id: \.self) { key in
-                            if key != "Control" { Text("+").foregroundStyle(.secondary) }
-                            Text(key).font(.system(size: 13, weight: .medium))
-                                .padding(.horizontal, 9).padding(.vertical, 5)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                        if state.recording {
+                            Circle().fill(.red).frame(width: 8, height: 8)
+                        } else if state.planning || state.listening || state.openingBrowser {
+                            ProgressView().controlSize(.small)
                         }
-                    }.accessibilityElement(children: .ignore)
-                        .accessibilityLabel("Control plus Option plus Space")
+                        Text(state.micStatus).font(.headline)
+                        Spacer()
+                        if !state.shortcutWarning.contains("Option + Space") {
+                            Text("⌃ ⌥ Space").font(.caption).foregroundStyle(.secondary)
+                                .accessibilityLabel("Control plus Option plus Space")
+                        }
+                    }
+                    Text(verbatim: state.status).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
             }
-            HStack(spacing: 7) {
-                if state.planning || (state.listening && !state.recording) {
-                    ProgressView().controlSize(.small)
-                }
-                if state.recording { Circle().fill(.red).frame(width: 8, height: 8) }
-                Text(verbatim: state.status).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if !state.micOn && !state.busy {
+                HStack {
+                    TextField("Type a command and press Return", text: $state.input)
+                        .textFieldStyle(.plain).font(.title3).focused($typing)
+                        .onSubmit { state.submit() }
+                    Image(systemName: "return").foregroundStyle(.secondary).accessibilityHidden(true)
+                }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 10))
             }
-            HStack {
-                TextField("Or type a command…", text: $state.input)
-                    .textFieldStyle(.plain).font(.title3).focused($typing)
-                    .disabled(state.listening)
-                    .onSubmit { state.submit() }
-                Button("Run") { state.submit() }.buttonStyle(.borderedProminent)
-                    .disabled(state.input.isEmpty || state.listening)
-            }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 10))
-            if state.needsAccessibility && !state.busy {
+            if state.needsAccessibility && (!state.busy || state.recording) {
                 HStack {
                     Text("Scrolling, tabs and typing need Accessibility.").font(.caption)
                     Spacer()
                     Button("Open Settings") {
+                        state.stop()
                         if let url = URL(
                             string:
                                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
@@ -282,20 +280,22 @@ struct Widget: View {
                         }
                     }.help("Allow this Skyfall app in Accessibility, then reopen Skyfall.")
                     Button("Show app") {
+                        state.stop()
                         NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                     }.help("Drag this copy of Skyfall into the Accessibility list.")
                 }.controlSize(.small)
             }
             if state.useTerra {
-                Text("Terra uses command text, app name and recent context. Stop clears it.").font(.caption)
-            } else if !state.busy {
-                Text("Enable Terra AI for natural language and follow-ups. Sends text and context to OpenAI.")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text("While unmuted, unfamiliar speech and recent app context go to OpenAI.").font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !state.busy || state.recording {
+                Text("Turn on Terra AI for natural language. Sends text and context to OpenAI.").font(
+                    .caption
+                ).foregroundStyle(.secondary)
             }
             if let submission = state.submission {
                 Button(
-                    state.pendingInput == .key(.enter)
-                        ? "Confirm Enter" : "Confirm " + state.pendingInput.description
+                    state.confirmationTitle
                 ) { state.enter(submission.id) }.buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
             }

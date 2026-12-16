@@ -115,15 +115,17 @@ extension Checks {
         speech.emit?(.final("time a private phrase"))
         try check(!state.planning && model.calls == before && state.status.contains("changed"))
         state.stop()
-        for phrase in ["Open Calculator", "Tell me a secret", "type private text", "press enter"] {
-            state.voice()
-            try await until { state.recording }
-            speech.emit?(.final("Open browser"))
-            try await until { state.recording }
-            speech.emit?(.final(phrase))
-            try check(!state.listening && state.input == phrase && sent.isEmpty && !state.planning)
-            state.stop()
-        }
+        state.voice()
+        try await until { state.recording }
+        speech.emit?(.final("Open browser"))
+        try await until { state.recording }
+        speech.emit?(.final("Tell me about jazz"))
+        try await until { model.release != nil }
+        state.voice()
+        model.release?.resume()
+        model.release = nil
+        await Task.yield()
+        try check(!state.listening && !state.planning && sent.isEmpty && state.launchReview == nil)
         state.voice()
         try await until { state.recording }
         speech.emit?(.final("Open browser"))
@@ -135,6 +137,46 @@ extension Checks {
         state.currentWindow = { _ in Window(target: target, number: 2, bounds: window.bounds) }
         state.enter(state.operation)
         try check(sent.count == 1 && state.status == Window.changed.message)
+        state.stop()
+        model.held = false
+        model.response = #"{"action":"answer","text":"A piano."}"#
+        state.voice()
+        try await until { state.recording }
+        var current = target
+        state.front = { current }
+        let old = speech.emit!
+        old(.partial("scroll down"))
+        current = Target(pid: 43, name: "Another")
+        state.interrupted()
+        old(.final("scroll down"))
+        try await until { state.recording }
+        try check(sent.count == 1)
+        let previous = state.operation
+        state.timeout(previous, seconds: 0)
+        try await until { state.recording && state.operation != previous }
+        let nearBoundary = state.operation
+        speech.emit?(.partial("Tell me about music"))
+        state.timeout(nearBoundary, seconds: 0)
+        try await Task.sleep(for: .milliseconds(25))
+        try check(state.operation == nearBoundary && state.recording)
+        speech.emit?(.final("Tell me about music"))
+        try await until { state.recording && state.status.contains("piano") }
+        state.speakReplies = true
+        var answers = [String]()
+        state.speak = { answers.append($0) }
+        speech.emit?(.final("What does it sound like?"))
+        try await until { answers.count == 1 }
+        try check(!state.listening && model.last.contains("Tell me about music"))
+        state.voice()
+        try await Task.sleep(for: .milliseconds(240))
+        try check(!state.micOn && !state.listening && !state.supervised)
+        state.stop()
+        state.voice()
+        try await until { state.recording }
+        speech.emit?(.final("type this should require review"))
+        try check(state.submission != nil && sent.count == 1)
+        state.voice()
+        try check(!state.micOn && sent.count == 1)
         state.stop()
     }
 }

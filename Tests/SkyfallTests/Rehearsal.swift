@@ -68,8 +68,9 @@ extension Checks {
             }
             done(nil)
         }
-        for (index, example) in examples.enumerated() {
-            let (phrase, expected) = example
+        controller.useTerra = true
+        controller.voice()
+        for (phrase, expected) in examples {
             let path = ".build/rehearsal.aiff"
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
@@ -77,9 +78,6 @@ extension Checks {
             try process.run()
             process.waitUntilExit()
             try check(process.terminationStatus == 0)
-            if index >= 5 { controller.stop() }
-            if expected == .launch("Visual Studio Code") { controller.useTerra = true }
-            if !controller.listening { controller.voice() }
             try await until { controller.recording }
             speech.finished = false
             let text = try await transcribe(path, listening: speech)
@@ -99,8 +97,10 @@ extension Checks {
                 try check(controller.submission != nil && sent == [.scroll(up: false)])
                 controller.enter(controller.operation)
             }
-            if index < 4 || index == 5 { try await until { controller.recording } }
+            try await until { controller.recording }
         }
+        controller.voice()
+        try check(!controller.micOn && !controller.listening)
         try check(
             visits == [
                 "browser", "https://youtube.com",
