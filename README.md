@@ -21,6 +21,19 @@ Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://o
 
 The screen planner is optional. Try your first command without a Codex account, an API key or a separate model download.
 
+## Chrome with Codex Computer Use (experimental)
+
+Use this when you want the [desktop Computer Use tool](https://learn.chatgpt.com/docs/computer-use) to work inside Chrome. It requires a running Codex desktop chat with Chrome access and permission to run the local Skyfall helper. There’s one setup message per session.
+
+1. Open Skyfall. If you’re already chatting, choose **Mute** or **End chat**. Click **Use Codex Computer Use in Chrome**.
+2. Click **Copy setup message**. Paste it into a new Codex desktop chat and send. Keep that chat running. The message contains a short-lived pairing key. Keep it private.
+3. Wait for **Ready** in Skyfall. Type **Go to google.com** and press Return. Wait for the result. Try **Type swift programming into the search box**, **Search for swift programming**, **Scroll down**, then **Close this tab**.
+4. With an OpenAI key, **Start voice** streams microphone audio to Realtime for transcription. Wait between requests. The desktop chat interprets the final words and reports results in the panel. There are no spoken replies in this mode.
+
+Use public, non-sensitive tasks. Codex can see page content and your requests can appear in chat history. The setup asks it to use one new tab, verify each result, avoid account changes and leave existing tabs alone. Skyfall checks the returned tab ID and request ID. It relies on the desktop chat to inspect the page. This mode does not require Skyfall’s Accessibility grant. Codex may request its own permissions.
+
+**Disconnect** ends the local session and stops the mic. For an action already claimed, also stop the Codex chat. Sessions last up to 10 minutes. If the chat stops polling, Skyfall times out. Check the tab before retrying. The ordinary voice and dictation panels still use native controls.
+
 ## GPT Realtime
 
 Put a single `OPENAI_API_KEY=...` entry in a private file at `~/Library/Application Support/Skyfall/.env`. A checkout built with `make run` also reads the project root’s ignored `.env` first. Restrict the file to your user with mode 600. Never include it in a release. The [Realtime API](https://developers.openai.com/api/docs/guides/realtime-websocket) uses separate API credentials from Codex.

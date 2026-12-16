@@ -65,7 +65,16 @@ final class Controller: ObservableObject {
     }
     @Published private(set) var openingBrowser = false
 
+    @Published private(set) var desktop: ComputerUse?
+    func pairDesktop() {
+        stop()
+        input = ""
+        desktop = ComputerUse()
+    }
+
     func stop() {
+        desktop?.stop()
+        desktop = nil
         micOn = false
         live?.stop()
         live = nil
@@ -116,6 +125,10 @@ final class Controller: ObservableObject {
     }
 
     func voice() {
+        if let desktop {
+            if desktop.voice != nil { desktop.toggleVoice() }
+            return
+        }
         if micOn || live != nil {
             stop()
             return

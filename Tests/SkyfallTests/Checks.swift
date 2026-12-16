@@ -16,6 +16,10 @@ import SwiftUI
             }
         }
         @MainActor static func run() async throws {
+            if CommandLine.arguments.contains("desktop-demo") {
+                try await Checks.desktopDemo()
+                return
+            }
             if CommandLine.arguments.contains("eval") {
                 try await Checks.textFlows()
                 return
@@ -110,6 +114,7 @@ import SwiftUI
     }
 
     static func offline() async throws {
+        try await computerUseChecks()
         let browser = "Open a new browser tab and go to google.com."
         try check(try Commands.parse(browser)?.description == "Open https://google.com")
 

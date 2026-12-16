@@ -5,6 +5,13 @@ import SwiftUI
     @main
     enum Skyfall {
         @MainActor static func main() {
+            if CommandLine.arguments.dropFirst().first == "--codex" {
+                do { print(try DesktopChannel.request(Array(CommandLine.arguments.dropFirst(2)))) } catch {
+                    print("stop")
+                    exit(1)
+                }
+                return
+            }
             let app = NSApplication.shared
             let delegate = WidgetDelegate()
             app.delegate = delegate
@@ -154,7 +161,8 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
                     case 1: delegate.toggle()
                     case 2:
                         delegate.show()
-                        if delegate.state.realtimeEnabled && !delegate.state.micOn
+                        if delegate.state.desktop == nil && delegate.state.realtimeEnabled
+                            && !delegate.state.micOn
                             && !UserDefaults.standard.bool(forKey: "startedCloudVoice")
                         {
                             delegate.state.status = "Choose Start voice to stream audio to OpenAI."
@@ -193,7 +201,9 @@ struct Widget: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if state.realtimeEnabled {
+            if let desktop = state.desktop {
+                ComputerUseShelf(session: desktop, close: state.stop)
+            } else if state.realtimeEnabled {
                 VoiceShelf(state: state, session: state.live ?? standby)
             } else {
                 HStack {
@@ -288,7 +298,10 @@ struct Widget: View {
                     }
                 }
             }
-            if state.needsAccessibility && (!state.busy || state.recording) {
+            if state.desktop == nil && !state.micOn && !state.busy && state.live == nil {
+                Button("Use Codex Computer Use in Chrome") { state.pairDesktop() }
+            }
+            if state.desktop == nil && state.needsAccessibility && (!state.busy || state.recording) {
                 HStack {
                     Text("Accessibility blocked. Remove old Skyfall, then add this copy.").font(.caption)
                     Spacer()
@@ -307,7 +320,7 @@ struct Widget: View {
                     }.help("Drag this copy of Skyfall into the Accessibility list.")
                 }.controlSize(.small)
             }
-            if state.realtimeEnabled {
+            if state.desktop != nil || state.realtimeEnabled {
                 EmptyView()
             } else if state.useTerra {
                 Text("While unmuted, unfamiliar speech and recent app context go to OpenAI.").font(.caption)

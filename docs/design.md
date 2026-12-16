@@ -21,6 +21,8 @@ A single synthetic text classification with a fresh Codex CLI 0.177.4 process an
 
 With a configured OpenAI key the native panel offers an interruptible GPT Realtime session, a local WebGL voice orb and expandable transcript. A click starts cloud audio. Screen sharing and sensitive actions still require review. On-device dictation remains available.
 
+An experimental Chrome panel pairs with an active Codex desktop chat for one session. The desktop chat owns Computer Use and checks one new Chrome tab. Skyfall passes typed requests or finalized Realtime transcriptions through a local channel. This session is separate from the tool-free Terra planner. See [the protocol and limits](../ARCHITECTURE.md#paired-desktop-computer-use).
+
 In dictation mode a menu bar item opens a small floating panel above other windows. Show a mic, text entry, Terra AI switch, optional spoken answers and Mute. Use a global shortcut for speech and a separate panic key. Restore the previously focused app before input. Show permission guidance at the point of need. Keep typed input available if speech is unavailable. Stream [Apple Speech](https://developer.apple.com/documentation/speech/sfspeechaudiobufferrecognitionrequest) partials for feedback, require on-device recognition and offer typing if unavailable. Commit a final transcript once after a pause or manual early submission. The mic starts muted. Once unmuted, listen between commands until muted or hidden. Never act on a partial.
 
 ## Data flow and boundary

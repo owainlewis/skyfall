@@ -54,6 +54,16 @@ import Foundation
     private var lastInput = ContinuousClock.now
     private var monitor: Task<Void, Never>?
     var onFailure: (String) -> Void = { _ in }
+    // In a desktop session, only final committed transcripts go to Codex.
+    // Never request a second, independent mac_action from Realtime.
+    var onTranscript: ((String) -> Void)?
+    private var finalWords: String?
+    private func deliverTranscript() {
+        guard let onTranscript, let id = inputID, committed.contains(id), let finalWords else { return }
+        inputID = nil
+        self.finalWords = nil
+        onTranscript(finalWords)
+    }
     var onSpeech: () -> Void = {}
     var onAction: (String, String, TimeZone) -> Void = { _, _, _ in }
     private lazy var audio: VoiceAudio = injected ?? MacVoiceAudio()
@@ -149,6 +159,10 @@ import Foundation
             "audio": ["input": input, "output": ["voice": "marin"]], "tools": [tool], "tool_choice": "auto",
             "max_output_tokens": 768,
         ]
+        if onTranscript != nil {
+            session["tools"] = [JSON]()
+            session["tool_choice"] = "none"
+        }
         if textOnly {
             session["output_modalities"] = ["text"]
             session.removeValue(forKey: "audio")
@@ -401,15 +415,23 @@ import Foundation
             guard !textOnly, let id, id != inputID, !committed.contains(id) else { return }
             interrupt()
             inputID = id
+            finalWords = nil
             line(id, "You", "…")
         case "input_audio_buffer.committed":
             guard !textOnly, let id, id == inputID, phase == .listening, committed.insert(id).inserted else {
                 return
             }
-            respond(allowAction: true)
+            if onTranscript == nil { respond(allowAction: true) } else { deliverTranscript() }
         case "conversation.item.input_audio_transcription.completed":
+            if onTranscript != nil, let id, id == inputID, let text = event["transcript"] as? String {
+                finalWords = text
+                deliverTranscript()
+            }
             if let id, let text = event["transcript"] as? String { line(id, "You", text) }
         case "conversation.item.input_audio_transcription.failed":
+            if onTranscript != nil, let id, id == inputID {
+                throw Failure("Transcription failed. Start voice again.")
+            }
             if let id { line(id, "You", "Transcript unavailable") }
         case "response.created":
             guard let token = expected, (response?["metadata"] as? JSON)?["turn"] as? String == token else {

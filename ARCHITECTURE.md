@@ -13,6 +13,16 @@ Skyfall is a native macOS command panel. Speech recognition, command routing, mo
 
 Skyfall ships no model weights, installs no inference server and offers no third-party endpoint. The Apple speech recognizer is the only on-device inference. If its language assets are missing, typed commands still work.
 
+## Paired desktop Computer Use
+
+A standalone Codex app-server advertised the bundled Computer Use tool on our test Mac, but invoking it failed because the browser access host was unavailable. The desktop chat could access Chrome through its extension. We keep the Terra planner isolated. Its process never gets browser or execution tools.
+
+In the separate Chrome panel, the user sends a setup message to a running desktop chat. This hands the chat a session key and instructions for the Skyfall executable’s `--codex` client. The app never submits a chat automatically. `DesktopChannel.swift` exchanges encrypted messages over two same-user FIFOs under a private temporary directory. A directory lock serializes helper invocations. Neither audio nor commands are written to those files. Treat the clipboard, helper arguments and chat history as private. A local process with the pairing key can participate until disconnect or timeout.
+
+`ComputerUse.swift` holds one pending request. Typed input or a committed Realtime transcription goes directly to that session. The voice path disables Realtime tools and response generation. A `next` poll returns a request ID, untrusted text and the expected tab ID or `new`. A single `claim` succeeds before the 60-second deadline. `done` accepts a fixed outcome for the claimed ID and bound tab. The first successful visit or search binds the new tab. A reported close clears it. Unverified effects return `blocked`. The desktop chat enforces browsing scope and checks the UI. The protocol validates receipts but cannot independently prove a page changed or revoke a browser operation after claim. There is no native input fallback.
+
+The client polls for up to 25 seconds at a time. A missing initial connection expires in two minutes, a missing idle heartbeat in 35 seconds and a session in ten minutes. Stop tears down both pipes and discards pending input. The offline tests exercise encrypted transport, stale results, timeouts, mismatched tabs and transcription ordering. The opt-in `.build/checks desktop-demo` requires a live Codex operator following the setup protocol, Chrome and the checkout’s Realtime key. It uses synthetic requests and generated audio.
+
 ## Why split speech from planning?
 
 “Open Calculator” needs a transcript and an exact app-name match. Giving a general-purpose model the screen for that task adds latency and exposes unrelated information. The local parser handles it directly. “Find the inspector button” depends on what is visible, so Skyfall offers a separate, supervised Terra request.
