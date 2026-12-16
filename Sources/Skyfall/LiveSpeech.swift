@@ -23,6 +23,9 @@ import Speech
             guard await SpeechTranscriber.installedLocales.contains(locale) else {
                 throw Failure("Install English (US) in Keyboard → Dictation languages or type a command.")
             }
+            if !(await AssetInventory.reservedLocales.contains(locale)) {
+                _ = try await AssetInventory.reserve(locale: locale)
+            }
             let module = SpeechTranscriber(
                 locale: locale, transcriptionOptions: [],
                 reportingOptions: [.volatileResults, .fastResults], attributeOptions: [])
@@ -109,7 +112,10 @@ import Speech
             let audio = try await CommandAudio(format: format)
             try Task.checkCancellation()
             self.audio = audio
-            node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in audio.append(buffer) }
+            node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+                if SpeechLevel.active(buffer) { DispatchQueue.main.async { emit(.sound) } }
+                audio.append(buffer)
+            }
             try engine.start()
             task = Task {
                 do {

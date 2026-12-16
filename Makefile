@@ -17,8 +17,11 @@ $(APP)/Contents/MacOS/Skyfall: $(SRC) Resources/Info.plist Makefile
 	$(COMPILE) -O -whole-module-optimization $(SRC) -o $@
 	codesign --force --sign - --identifier org.skyfall.widget $(APP)
 	codesign --verify --strict $(APP)
-run: build
-	open $(APP)
+.build/launch: scripts/Launch.swift Makefile
+	mkdir -p .build
+	$(COMPILE) $< -o $@
+run: build .build/launch
+	@.build/launch
 .build/checks: $(SRC) $(TEST) Makefile
 	mkdir -p .build
 	$(COMPILE) -D CHECKS -O -whole-module-optimization $(SRC) $(TEST) -o $@
@@ -35,7 +38,7 @@ voice: .build/checks
 .PHONY: lint check package
 lint:
 	plutil -lint Resources/Info.plist
-	swift format lint --recursive --strict Sources Tests
+	swift format lint --recursive --strict Sources Tests scripts/Launch.swift
 check: lint build test
 	codesign --verify --strict $(APP)
 
@@ -45,3 +48,7 @@ package: build
 		-target $(if $(filter arm64,$(shell uname -m)),x86_64,arm64)-apple-macosx14.0 \
 		-O -whole-module-optimization $(SRC) -o .build/Skyfall-other
 	bash scripts/package.sh
+
+.PHONY: rehearsal
+rehearsal: .build/checks
+	.build/checks rehearsal

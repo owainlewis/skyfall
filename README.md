@@ -1,6 +1,6 @@
 # Skyfall
 
-**Control your Mac by voice.** Say “Open Calculator” or “Next tab” and Skyfall acts on your Mac. Ask “Where’s the inspector?” and you can share one window with OpenAI Codex to get help.
+**Control your Mac by voice.** Say “Open browser”, “Go to YouTube” and “Search for Claude videos” in a single Talk session. Turn on Terra AI for questions and follow-ups. Use the speaker button to hear answers.
 
 [![CI](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml/badge.svg)](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml)
 [![Nightly](https://github.com/owainlewis/skyfall/actions/workflows/nightly.yml/badge.svg)](https://github.com/owainlewis/skyfall/releases)
@@ -8,7 +8,7 @@
 
 <img src="docs/panel.png" width="500" alt="The Skyfall Mac widget shows Talk beside the Control, Option and Space keys.">
 
-[Download nightly builds](https://github.com/owainlewis/skyfall/releases) · [Build from source](#install) · [How it works](ARCHITECTURE.md) · [Contribute](CONTRIBUTING.md)
+[Download nightly builds](https://github.com/owainlewis/skyfall/releases) · [Build from source](#install) · [How it works](ARCHITECTURE.md) · [Demo checklist](docs/demo.md) · [Contribute](CONTRIBUTING.md)
 
 Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://openai.com/index/meet-skydive/) for macOS 14 and later. The menu bar app is written in Swift with no third-party package dependencies.
 
@@ -16,19 +16,25 @@ Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://o
 | --- | --- | --- |
 | Talk or dictate | Apple’s built-in English speech recognition | No audio |
 | Launch apps, scroll, switch tabs or type | Native Mac controls | No model request |
-| Find and click a control or ask about a window | GPT-6.1 Terra through Codex | Your command and a window image after you approve sharing |
+| Visit a site or search | Your default browser | Website name or search terms go to the site through your browser |
+| Ask a question or interpret unfamiliar phrasing | GPT-6.1 Terra through Codex | The request after you choose **Ask Terra**, or automatically with **Terra AI** enabled, including the app name and recent context in chat |
+| Find and click a control or ask about a window | GPT-6.1 Terra through Codex | Your request, one approved window image and any relevant chat or step context |
 
 The screen planner is optional. Try your first command without a Codex account, an API key or a separate model download.
 
 ## Try it in 30 seconds
 
-1. Click **Talk**. Allow the microphone when macOS asks. Wait for **Listening**.
-2. Say **“Open Calculator”** and click **Finish**. The panel hides when the command runs.
-3. Reopen it with **Control + Option + K** or the waveform in the menu bar. Try typing `open Safari` and press Return.
+Skyfall stays visible beneath the menu bar. Drag its background if it covers what you need. Click the waveform menu item to bring it forward. You can also start with **“Open Google Chrome”** or the exact name of another installed HTTPS browser. Browser follow-ups stay in that browser.
+
+1. Click **Talk**, allow the microphone and wait for **Listening**. Say **“Open browser”** and pause for about a second.
+2. Wait for **Listening for another browser command**. Say **“Go to YouTube”**, then wait for the same cue and say **“Search for Claude videos”**.
+3. Click **Stop**. A browser follow-up times out after 15 seconds. Every utterance ends automatically. Tap **Listening** only if you want to submit early. Enter, closing a tab and model actions still require confirmation.
+
+You can also type a command and press Return. Opening an app or visiting a website works without Accessibility. For scrolling and tab controls, use **Open Settings** in the panel to allow Skyfall under Accessibility. **Show app** locates the exact copy to add. Reopen the app after granting access. Ad hoc builds can need fresh permission after replacement.
 
 | Shortcut | Action |
 | --- | --- |
-| <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Space</kbd> | Press together once to talk, then again to finish. No need to hold. |
+| <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Space</kbd> | Press once to talk and pause to submit. Press again to submit early. |
 | <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>K</kbd> | Show or hide the panel |
 | <kbd>Control</kbd> + <kbd>Option</kbd> + <kbd>Escape</kbd> | Stop the current request and discard pending work |
 
@@ -60,7 +66,7 @@ From your checkout, run
 make run
 ```
 
-This builds, signs, verifies and opens `.build/Skyfall.app`. Quit with the power button before replacing a running copy.
+This builds and verifies `.build/Skyfall.app`, closes outdated Skyfall processes, then opens this copy and prints its full path and process ID. It reuses an up-to-date process. Hover over the Skyfall title to check the path and ID.
 
 ## Troubleshooting
 
@@ -79,14 +85,17 @@ This builds, signs, verifies and opens `.build/Skyfall.app`. Quit with the power
 | Say or type | Result |
 | --- | --- |
 | `open Calculator`, `launch Safari` | Match an app bundle by name in system, shared or user Applications and Utilities folders |
-| `scroll up`, `scroll down` | Send one scroll event to the front app |
+| `open browser`, `go to example.com`, `open a new browser tab and go to YouTube` | Activate the default browser or open an HTTPS site. Browser preferences control tabs and windows |
+| `search for piano`, `search YouTube for piano`, `search Google for piano` | Search YouTube after a recent Skyfall YouTube visit in the same browser, otherwise Google. Name the site to override |
+| `scroll up`, `scroll down the page` | Scroll at the center of the front window |
+| `new tab`, `close this tab` | Browser shortcuts. Confirm before closing, which can close a window if it is the last tab |
 | `next tab`, `previous tab` | Control Tab or Control Shift Tab |
 | `zoom in`, `zoom out`, `reset zoom` | Standard Command shortcuts |
 | `left`, `right`, `up`, `down`, `tab`, `escape` | Send a navigation key. An initial `press` is optional |
 | `enter` | Confirm in the panel before sending Return |
 | `type Hello there` | Insert literal text at the selection in a supported editable field |
 
-Use one command per line, up to 500 UTF-8 bytes. Text after `type` is literal. No clipboard writes, shell commands, URLs or arbitrary file launches. Key mappings and support for Accessibility text insertion vary by app. Keyboard zoom uses US key positions.
+Use one command per line, up to 500 UTF-8 bytes. Text after `type` is literal. Website commands accept hostnames only. Paths, schemes, ports, literal IP addresses, shell commands and arbitrary files are unsupported. Key mappings and support for Accessibility text insertion vary by app. Keyboard zoom uses US key positions.
 
 ## Permissions
 
@@ -95,6 +104,14 @@ Grant only the features you need in **System Settings → Privacy & Security**. 
 - **Microphone** for speech. Use installed US English speech assets. On macOS 26 with current build tools, Skyfall prefers SpeechAnalyzer. The older recognizer also requires **Speech Recognition**. Recognition stays on device. Type if unavailable.
 - **Accessibility** for keys, scrolling, text insertion and verifying the target for visual requests. Add Skyfall in Settings if it is missing.
 - **Screen & System Audio Recording** for a visual request. Skyfall requests a still image of one window. It does not record system audio. Reopen after granting access.
+
+## Conversation
+
+**Terra AI** starts off. Skyfall remembers your choice and the speaker setting on this Mac. With it off, unrecognized commands offer a one-time **Ask Terra · text only** choice. Turn it on to automatically send unfamiliar requests, including missing app names, to OpenAI. Try “Tell me about the piano” followed by “How many keys does it have?” or “Open VS Code”. Confirm any proposed action. A model answer is informational. The speaker button uses the system voice for replies.
+
+Chat keeps the last four requests and results in memory for the same app, including recent website commands and answers about shared screens. **Stop** clears context. It also expires after two minutes of inactivity. Use Stop before changing subjects or switching accounts. Skyfall has no live feed of the browser, so name the site when in doubt. For “What can you see?” and “Click the first one”, expect a separate sharing prompt for each new image.
+
+During a browser follow-up, only browser, tab and scroll commands proceed automatically. Other speech stops the microphone and fills the text box for review. Keep playback muted when the mic is active. Nearby voices can be mistaken for commands. Do not dictate secrets.
 
 ## Visual requests
 
@@ -128,16 +145,21 @@ make test
 | `make smoke` | Show, resize, hide and reopen a panel and launch Calculator |
 | `make voice` | macOS 26, generated speech through the analyzer, then Calculator |
 | `make terra` | Two synthetic image requests to signed-in Codex |
+| `make rehearsal` | macOS 26, generated voice sequence with automatic pauses, simulated targets, signed-in Terra with synthetic prompts and image |
 
 The Terra check uses a generated red rectangle and never captures the desktop. Live model calls may incur charges. SwiftPM users can also run `swift test` with a working Xcode installation. Use the bundled build for permissions and normal use.
 
 ### Measurements
 
-Development Mac, Apple silicon, macOS 26, optimized build. On 15 December 2026, 10,000 mixed commands after 500 warmups measured **0.0092 ms p50 and 0.0235 ms p95** from committed text through controller routing to executor entry. The p95 target is below 50 ms. This excludes UI rendering, permissions, OS event delivery and launch time.
+Development Mac, Apple silicon, macOS 26, optimized build. On 16 December 2026, 10,000 mixed commands after 500 warmups measured **0.0083 ms p50 and 0.0122 ms p95** from committed text through controller routing to executor entry. The p95 target is below 50 ms. This excludes UI rendering, permissions, OS event delivery and launch time.
 
-On a synthetic 800 × 400 image, Terra proposed the center (600, 100) in 5.08 s cold and 1.82 s warm. The timer ends at validated coordinates. No click is sent.
+On a synthetic 800 × 400 image, Terra proposed the center (600, 100) in 3.43 s cold and 2.38 s warm. The timer ends at validated coordinates. No click is sent.
 
-Three generated “open Calculator” clips took 46, 51 and 272 ms from the last audio buffer to a parsed command. All three launched the app. An additional synthetic “type hello world” sample was misheard and did not match a local command. Speech recognition can make mistakes. Live microphone to visible change and protected desktop automation still need a permissioned manual run.
+The 1280 × 800 synthetic verification benchmark measured 2.34 ms p50 and 2.55 ms p95 for 100 sRGB conversion and digest comparisons. This excludes screen capture. Re-encoding the same test frame as PNG previously took 8.01 ms p50 and 10.39 ms p95.
+
+In an eight-clip generated rehearsal, the interval from the last audio buffer to a final transcript, including automatic pause detection, ranged from 0.56 to 1.37 s. Terra requests took another 1.90 to 3.85 s where used. Browser and Accessibility actions in that rehearsal used simulated targets. See the [live checklist](docs/demo.md) to test the actual microphone, browser and permissions.
+
+A separate generated “open Calculator” check reached a final transcript in 0.95 s after audio ended and confirmed the Calculator window came to the front. An additional synthetic “type hello world” sample was misheard and did not match a local command. Speech recognition can make mistakes. Live microphone to visible change and protected desktop automation still need a permissioned manual run.
 
 ## Project notes
 

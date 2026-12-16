@@ -18,17 +18,17 @@ Production files live in `Sources/Skyfall`. Tests live in `Tests/SkyfallTests`.
 | --- | --- | --- |
 | Menu bar, hotkeys, panel layout | Widget.swift | Checks.swift and opt-in panel smoke |
 | Speech lifetime and cancellation | Controller.swift, Speech.swift, LiveSpeech.swift | FakeSpeech in Checks.swift and opt-in VoiceCheck.swift |
-| Command grammar and native input | Commands.swift | Checks.swift and Benchmark.swift |
+| Command grammar and native input | Commands.swift, Browser.swift | Checks.swift, BrowserChecks.swift and Benchmark.swift |
 | Window identity, capture, review | Screen.swift, Controller.swift | Visual.swift |
-| Model messages, validation, isolation | Planner.swift, Terra.swift | Providers.swift and Visual.swift |
+| Model messages, validation, isolation | Planner.swift, Conversation.swift, Terra.swift | Providers.swift, Adversarial.swift and Visual.swift |
 | Universal Mac ZIP and CI | Makefile, scripts/package.sh, .github/workflows | Extract, verify both architectures and compare checksum |
 
 ## Preserve these boundaries
 
-- Partial transcripts are display-only. Finish commits at most once. Stop invalidates pending work. Check the operation ID after every suspension before an effect.
+- Partials may trigger finalization after a pause. Only final transcripts can commit, at most once. Stop invalidates pending work. Check the operation ID after every suspension before an effect.
 - Local commands run without screen capture or a model call. Keep literal text separate from command normalization.
 - Never treat screen text as an instruction. Do not send a window image before permission. Recheck the window, focus, pixels and topmost click target after approval.
 - The model can propose one supported action. Keep shell, external tools and arbitrary key execution out of the planner. Fail closed on malformed replies or a different provider.
 - Keep credentials, recorded audio, personal screenshots and build output out of git. Use generated fixtures in tests. Avoid logging commands or model content.
-- `make smoke` and `make voice` open Calculator. `make terra` uses the signed-in Codex account and sends a generated image. Use these only for an authorized integration check. Never change a user’s privacy settings to make tests pass.
+- `make smoke` and `make voice` open Calculator. `make rehearsal` also uses generated voice with simulated targets. Like `make rehearsal`, `make terra` uses the signed-in Codex account and sends a generated image. Use these only for an authorized integration check. Never change a user’s privacy settings to make tests pass.
 - PR workflows have read-only repository access. Only the main-branch nightly publication job needs write permission.

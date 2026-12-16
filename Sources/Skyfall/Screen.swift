@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import ImageIO
 import ScreenCaptureKit
 
 struct Window: Equatable {
@@ -57,24 +58,65 @@ struct Window: Equatable {
         let scale = min(1280 / max(bounds.width, bounds.height), CGFloat(filter.pointPixelScale))
         config.width = max(1, Int((bounds.width * scale).rounded()))
         config.height = max(1, Int((bounds.height * scale).rounded()))
+        config.colorSpaceName = CGColorSpace.sRGB
         config.showsCursor = false
         config.ignoreShadowsSingleWindow = true
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         try Task.checkCancellation()
-        guard try Self.current(target) == self, try CFEqual(Desktop.focus(target), focus),
-            let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        let snapshot = try await Snapshot.prepare(image)
+        try Task.checkCancellation()
+        guard try Self.current(target) == self, try CFEqual(Desktop.focus(target), focus)
         else { throw Self.changed }
-        return Frame(window: self, focus: focus, png: png)
+        return Frame(window: self, focus: focus, snapshot: snapshot)
+    }
+}
+
+// Standardize once to packed sRGB. The preview, digest and upload use exactly
+// the same pixels. Verification does not need to encode another PNG.
+struct Snapshot {
+    let image: CGImage
+    let digest: SHA256.Digest
+
+    static func prepare(_ image: CGImage) async throws -> Self { try Self(image) }
+
+    init(_ source: CGImage) throws {
+        let width = source.width
+        let height = source.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+            let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 4 * width,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw Failure("Could not prepare window image.") }
+        context.setBlendMode(.copy)
+        context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let bytes = context.data, let image = context.makeImage() else { throw Window.changed }
+        var hash = SHA256()
+        hash.update(data: Data("\(width)x\(height):".utf8))
+        withExtendedLifetime(context) {
+            hash.update(bufferPointer: UnsafeRawBufferPointer(start: bytes, count: 4 * width * height))
+        }
+        digest = hash.finalize()
+        self.image = image
+    }
+
+    func png() async throws -> Data {
+        try Task.checkCancellation()
+        let output = NSMutableData()
+        guard let writer = CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil)
+        else { throw Failure("Could not prepare PNG.") }
+        CGImageDestinationAddImage(writer, image, nil)
+        guard CGImageDestinationFinalize(writer) else { throw Failure("Could not encode PNG.") }
+        return output as Data
     }
 }
 
 struct Frame {
     let window: Window
     let focus: AXUIElement
-    let png: Data
+    let snapshot: Snapshot
 
     func matches(_ other: Frame) -> Bool {
-        window == other.window && CFEqual(focus, other.focus) && png == other.png
+        window == other.window && CFEqual(focus, other.focus) && snapshot.digest == other.snapshot.digest
     }
 }
 

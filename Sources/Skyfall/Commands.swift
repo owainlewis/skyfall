@@ -3,6 +3,8 @@ import Carbon
 
 enum Key: String, CaseIterable {
     case enter, escape, left, right, up, down, tab
+    case closeTab = "close tab"
+    case newTab = "new tab"
     case nextTab = "next tab"
     case previousTab = "previous tab"
     case zoomIn = "zoom in"
@@ -18,6 +20,8 @@ enum Key: String, CaseIterable {
         case .up: return (kVK_UpArrow, [])
         case .down: return (kVK_DownArrow, [])
         case .tab: return (kVK_Tab, [])
+        case .closeTab: return (kVK_ANSI_W, .maskCommand)
+        case .newTab: return (kVK_ANSI_T, .maskCommand)
         case .nextTab: return (kVK_Tab, .maskControl)
         case .previousTab: return (kVK_Tab, [.maskControl, .maskShift])
         case .zoomIn: return (kVK_ANSI_Equal, .maskCommand)
@@ -28,14 +32,21 @@ enum Key: String, CaseIterable {
 }
 
 enum Action: Equatable {
+    case browser(BrowserCommand)
     case launch(String)
     case scroll(up: Bool)
     case key(Key)
     case type(String)
     case click(CGPoint)
 
+    var contextDescription: String {
+        if case .type = self { return "Inserted text" }
+        return description
+    }
+
     var description: String {
         switch self {
+        case .browser(let command): return command.description
         case .launch(let app): return "Open \(app)"
         case .scroll(let up): return up ? "Scroll up" : "Scroll down"
         case .key(let key): return "Press \(key.rawValue)"
@@ -46,12 +57,26 @@ enum Action: Equatable {
 }
 
 enum Commands {
+    private static let appName = try! NSRegularExpression(pattern: #"^[\p{L}\p{N}][\p{L}\p{N} '+&()-]*$"#)
+    private static let conjunction = try! NSRegularExpression(
+        pattern: #"\b(and|then|or|except|not)\b"#, options: .caseInsensitive)
+
+    static func validAppName(_ name: String) -> Bool {
+        let range = NSRange(name.startIndex..., in: name)
+        return name.count <= 80 && safe(name) && appName.firstMatch(in: name, range: range) != nil
+            && conjunction.firstMatch(in: name, range: range) == nil
+    }
+
     static func safe(_ text: String, limit: Int = 500) -> Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && text.utf8.count <= limit
-            && !text.unicodeScalars.contains {
-                CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
-                    || $0.properties.generalCategory == .format
+        guard !text.isEmpty, text.utf8.count <= limit else { return false }
+        var visible = false
+        for character in text.unicodeScalars {
+            switch character.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return false
+            default: if !character.properties.isWhitespace { visible = true }
             }
+        }
+        return visible
     }
 
     static func parse(_ input: String) throws -> Action? {
@@ -70,26 +95,26 @@ enum Commands {
             if text.last == "," { text.removeLast() }
         }
         let words = text.lowercased().split(separator: " ").joined(separator: " ")
-        if words == "scroll up" || words == "scroll down" { return .scroll(up: words == "scroll up") }
+        if words.hasPrefix("scroll ") {
+            let direction = String(words.dropFirst(7))
+            if ["up", "down", "up the page", "down the page"].contains(direction) {
+                return .scroll(up: direction.hasPrefix("up"))
+            }
+        }
+        if words == "close this tab" || words == "close the tab" { return .key(.closeTab) }
         let key = words.hasPrefix("press ") ? String(words.dropFirst(6)) : words
         if let value = Key(rawValue: key) { return .key(value) }
+        if let browser = try BrowserCommand.parse(words, original: text) { return .browser(browser) }
         if words.hasPrefix("open ") || words.hasPrefix("launch ") {
             let name = String(text.dropFirst(words.hasPrefix("open ") ? 5 : 7)).trimmingCharacters(
                 in: .whitespaces)
-            guard name.count <= 80,
-                name.range(of: #"^[\p{L}\p{N}][\p{L}\p{N} '+&()-]*$"#, options: .regularExpression) != nil,
-                words.range(of: #"\b(and|then|or|except|not)\b"#, options: .regularExpression) == nil
+            guard validAppName(name)
             else { throw Failure("Try “Open Calculator”. Use one app name without paths or links.") }
             return .launch(name)
         }
         return nil
     }
 
-    @MainActor static func dispatch(_ text: String, perform: (Action) throws -> Void) throws -> Bool {
-        guard let action = try parse(text) else { return false }
-        try perform(action)
-        return true
-    }
 }
 
 struct Target: Equatable {
@@ -105,23 +130,30 @@ struct Target: Equatable {
 }
 
 enum Desktop {
+    struct AppNotFound: LocalizedError {
+        var errorDescription: String? { "App name not found. Use the name shown in Applications." }
+    }
     static func application(_ name: String) throws -> URL {
+        guard Commands.validAppName(name) else { throw Failure("Use one installed app name.") }
+        let filename = name + ".app"
         let roots = ["/System/Applications", "/Applications", NSHomeDirectory() + "/Applications"]
         for root in roots.flatMap({ [$0, $0 + "/Utilities"] }) {
-            guard
-                let contents = try? FileManager.default.contentsOfDirectory(
-                    at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil,
-                    options: .skipsHiddenFiles)
-            else { continue }
-            if let app = contents.first(where: {
-                $0.pathExtension == "app"
-                    && $0.deletingPathExtension().lastPathComponent.caseInsensitiveCompare(name)
-                        == .orderedSame
-            }) {
-                return app
+            let directory = URL(fileURLWithPath: root, isDirectory: true)
+            let direct = directory.appendingPathComponent(filename, isDirectory: true)
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: direct.path, isDirectory: &isDirectory),
+                isDirectory.boolValue
+            {
+                return direct
+            }
+            // On case-sensitive volumes fall back to matching the actual filename.
+            if let contents = try? FileManager.default.contentsOfDirectory(atPath: root),
+                let match = contents.first(where: { $0.caseInsensitiveCompare(filename) == .orderedSame })
+            {
+                return directory.appendingPathComponent(match, isDirectory: true)
             }
         }
-        throw Failure("Could not find “\(name)”. Try the name shown in Applications or Utilities.")
+        throw AppNotFound()
     }
 
     static func attribute(_ object: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -170,7 +202,7 @@ enum Desktop {
             throw Failure("Focus changed. Try again.")
         }
         switch action {
-        case .launch: break
+        case .launch, .browser: throw Failure("Unexpected input action.")
         case .type(let text):
             guard Commands.safe(text),
                 ["AXTextField", "AXTextArea", "AXComboBox"].contains(
@@ -179,6 +211,9 @@ enum Desktop {
                     == .success
             else { throw Failure("Focus an editable, non-secure text field that supports text insertion.") }
         case .key(let key):
+            if (key == .closeTab || key == .enter) && approval == nil {
+                throw Failure("Confirm before sending this key.")
+            }
             let (code, flags) = key.event
             guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
                 let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false)
@@ -193,6 +228,8 @@ enum Desktop {
                     scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                     wheel1: up ? 480 : -480, wheel2: 0, wheel3: 0)
             else { throw Failure("Could not create a scroll event.") }
+            let window = try Window.current(target)
+            event.location = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
             event.postToPid(target.pid)
         case .click(let point):
             var hit: AXUIElement?

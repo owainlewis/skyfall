@@ -60,18 +60,30 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "waveform.circle", accessibilityDescription: "Skyfall")
         item.button?.target = self
-        item.button?.action = #selector(toggle)
+        item.button?.action = #selector(raisePanel)
         item.button?.toolTip = "Skyfall · Control + Option + K"
+        let preferences = UserDefaults.standard
+        if preferences.bool(forKey: "terraChat") { state.useTerra = true }
+        state.speakReplies = preferences.bool(forKey: "speakReplies")
         let view = NSHostingView(rootView: Widget(state: state))
         view.safeAreaRegions = []
         view.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
         panel.contentView = view
         panel.setContentSize(view.fittingSize)
-        panel.center()
+        if let visible = NSScreen.main?.visibleFrame {
+            panel.setFrameTopLeftPoint(
+                NSPoint(
+                    x: visible.maxX - panel.frame.width - 16,
+                    y: visible.maxY - 12))
+        }
+        state.endEditing = { [weak self] in
+            guard let panel = self?.panel else { return }
+            panel.makeFirstResponder(nil)
+        }
         state.showPanel = { [weak self] in self?.show() }
         state.hidePanel = { [weak self] in self?.panel.orderOut(nil) }
         NSWorkspace.shared.notificationCenter.addObserver(
-            self, selector: #selector(interrupted),
+            self, selector: #selector(activated),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
         NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel])
         {
@@ -84,10 +96,18 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
         show()
     }
 
-    @objc func interrupted() {
+    @objc func activated() {
+        state.refreshPermissions()
+        // Opening the default browser is an expected focus change. The controller
+        // resumes only after matching the process returned by Launch Services.
+        if !state.openingBrowser && !state.listeningInFrontApp { interrupted() }
+    }
+
+    func interrupted() {
         // A system permission sheet temporarily activates another app.
         // The controller still rechecks the original target before submission.
-        if state.supervised && !state.preparing { state.stop() }
+        state.clearSite()
+        if state.busy && !state.preparing { state.stop() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -101,11 +121,14 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
     }
 
     func show() {
+        state.refreshPermissions()
         panel.makeKeyAndOrderFront(nil)
         state.focus = UUID()
     }
 
-    @objc func toggle() {
+    @objc func raisePanel() { show() }
+
+    func toggle() {
         if panel.isVisible { state.hide() } else { show() }
     }
 
@@ -167,10 +190,25 @@ struct Widget: View {
                     .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 7))
                     .accessibilityHidden(true)
                 Text("Skyfall").font(.headline)
+                    .help("\(Bundle.main.bundlePath) · PID \(getpid())")
                 Spacer()
-                Label("Terra · cloud", systemImage: "cloud")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .help("OpenAI GPT-6.1 Terra for approved window requests only")
+                Toggle("Terra AI", isOn: $state.useTerra)
+                    .onChange(of: state.useTerra) {
+                        UserDefaults.standard.set(state.useTerra, forKey: "terraChat")
+                    }
+                    .toggleStyle(.switch).controlSize(.small).disabled(state.busy)
+                    .help(
+                        "Send unfamiliar commands, the app name and recent context to OpenAI Terra. Window images always require separate permission."
+                    )
+                Button {
+                    state.speakReplies.toggle()
+                    UserDefaults.standard.set(state.speakReplies, forKey: "speakReplies")
+                } label: {
+                    Image(systemName: state.speakReplies ? "speaker.wave.2.fill" : "speaker.slash")
+                }.buttonStyle(.plain).help(
+                    state.speakReplies ? "Mute spoken answers" : "Speak Terra’s answers"
+                )
+                .accessibilityLabel(state.speakReplies ? "Mute spoken answers" : "Speak Terra’s answers")
                 Button("Stop", role: .destructive) { state.stop() }.help("Stop · Control + Option + Escape")
                     .disabled(!state.supervised)
                 Button {
@@ -188,7 +226,7 @@ struct Widget: View {
                 Button {
                     state.voice()
                 } label: {
-                    Label(state.talkTitle, systemImage: state.recording ? "checkmark" : "mic.fill")
+                    Label(state.talkTitle, systemImage: state.recording ? "waveform" : "mic.fill")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
                         .frame(width: 130, height: 40)
@@ -200,7 +238,7 @@ struct Widget: View {
                 }.buttonStyle(.plain)
                     .disabled(state.listening && !state.recording)
                     .accessibilityLabel(state.talkTitle)
-                    .help("Click once to talk, then click Finish. No need to hold.")
+                    .help("Pause to run automatically. Tap again to submit early. Stop cancels.")
                 if !state.shortcutWarning.contains("Option + Space") {
                     Text("or").foregroundStyle(.secondary)
                     HStack(spacing: 6) {
@@ -231,28 +269,70 @@ struct Widget: View {
                 Button("Run") { state.submit() }.buttonStyle(.borderedProminent)
                     .disabled(state.input.isEmpty || state.listening)
             }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 10))
-            if let submission = state.submission {
-                Button("Confirm Enter") { state.enter(submission.id) }.buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
-            if let sharing = state.sharing {
-                Text(verbatim: sharing.prompt).fixedSize(horizontal: false, vertical: true)
-                Button("Share window once") { state.share(sharing.id) }.buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
-            if let review = state.review, let image = NSImage(data: review.frame.png) {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                    .overlay {
-                        if case .click(let point) = review.action {
-                            GeometryReader { geo in
-                                let box = review.frame.window.bounds
-                                Circle().stroke(.red, lineWidth: 3).frame(width: 16, height: 16)
-                                    .position(
-                                        x: geo.size.width * (point.x - box.minX) / box.width,
-                                        y: geo.size.height * (point.y - box.minY) / box.height)
-                            }
+            if state.needsAccessibility && !state.busy {
+                HStack {
+                    Text("Scrolling, tabs and typing need Accessibility.").font(.caption)
+                    Spacer()
+                    Button("Open Settings") {
+                        if let url = URL(
+                            string:
+                                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+                        ) {
+                            NSWorkspace.shared.open(url)
                         }
-                    }.frame(maxWidth: 458, maxHeight: 220)
+                    }.help("Allow this Skyfall app in Accessibility, then reopen Skyfall.")
+                    Button("Show app") {
+                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                    }.help("Drag this copy of Skyfall into the Accessibility list.")
+                }.controlSize(.small)
+            }
+            if state.useTerra {
+                Text("Terra uses command text, app name and recent context. Stop clears it.").font(.caption)
+            } else if !state.busy {
+                Text("Enable Terra AI for natural language and follow-ups. Sends text and context to OpenAI.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let submission = state.submission {
+                Button(
+                    state.pendingInput == .key(.enter)
+                        ? "Confirm Enter" : "Confirm " + state.pendingInput.description
+                ) { state.enter(submission.id) }.buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
+            }
+            if let offer = state.textOffer {
+                Text(verbatim: offer.prompt).fixedSize(horizontal: false, vertical: true)
+                Button("Ask Terra · text only") { state.askTerra(offer.id) }.buttonStyle(.borderedProminent)
+            }
+            if let review = state.launchReview {
+                Button("Approve launch") { state.approveLaunch(review.offer.id) }.buttonStyle(
+                    .borderedProminent)
+            }
+            if let review = state.browserReview {
+                Button("Approve in browser") { state.approveBrowser(review.offer.id) }.buttonStyle(
+                    .borderedProminent)
+            }
+            if let sharing = state.sharing, !state.planning {
+                if state.textOffer == nil { Text(verbatim: sharing.prompt) }
+                Button("Share \(sharing.window.target.name) window once with OpenAI Terra") {
+                    state.share(sharing.id)
+                }
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+            if let review = state.review {
+                Image(decorative: review.frame.snapshot.image, scale: 1).resizable().aspectRatio(
+                    contentMode: .fit
+                )
+                .overlay {
+                    if case .click(let point) = review.action {
+                        GeometryReader { geo in
+                            let box = review.frame.window.bounds
+                            Circle().stroke(.red, lineWidth: 3).frame(width: 16, height: 16)
+                                .position(
+                                    x: geo.size.width * (point.x - box.minX) / box.width,
+                                    y: geo.size.height * (point.y - box.minY) / box.height)
+                        }
+                    }
+                }.frame(maxWidth: 458, maxHeight: 220)
                 HStack {
                     Button("Approve once") { state.approve(review.id) }.buttonStyle(.borderedProminent)
                         .keyboardShortcut(.return, modifiers: .command)
@@ -272,8 +352,11 @@ struct Widget: View {
         }
         .padding(16).frame(width: 500)
         .background(.regularMaterial)
-        .onAppear { typing = true }
+        .onAppear {
+            state.refreshPermissions()
+            typing = true
+        }
         .onChange(of: state.focus) { typing = true }
-        .onExitCommand { state.hide() }
+        .onExitCommand { state.stop() }
     }
 }

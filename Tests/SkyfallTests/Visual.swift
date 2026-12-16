@@ -9,26 +9,42 @@ import AppKit
     var response = #"{"action":"click","x":250,"y":500}"#
     var calls = 0
     var last = ""
+    var textOnly = false
     var held = false
     var release: CheckedContinuation<Void, Never>?
     func plan(_ request: PlanRequest) async throws -> String {
         calls += 1
         last = request.prompt
+        textOnly = request.png == nil
         if held { await withCheckedContinuation { release = $0 } }
         return response
     }
 }
 
 extension Checks {
-    static func until(_ condition: () -> Bool) async throws {
+    static func until(file: String = #fileID, line: Int = #line, _ condition: () -> Bool) async throws {
         for _ in 0..<200 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(5))
         }
-        throw Failure("Condition timed out")
+        throw Failure("Condition timed out at \(file):\(line)")
+    }
+
+    static func pixels(_ value: Int) throws -> Snapshot {
+        let c = CGContext(
+            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.setFillColor(CGColor(srgbRed: CGFloat(value) / 255, green: 0, blue: 0, alpha: 1))
+        c.fill(CGRect(x: 1, y: 1, width: 1, height: 1))
+        return try Snapshot(c.makeImage()!)
     }
 
     static func visual() async throws {
+        try check(try pixels(1).digest != pixels(2).digest)
+        let png = try await pixels(42).png()
+        try check(NSBitmapImageRep(data: png)?.pixelsWide == 8)
+
         let bounds = CGRect(x: -960, y: 30, width: 800, height: 400)
         for bad in [
             #"{"action":"done","action":"done"}"#,
@@ -55,14 +71,14 @@ extension Checks {
         try check(!window.isExposed(at: center, in: [popup, front]))
         try check(!window.isExposed(at: center, in: []))
         let focus = AXUIElementCreateApplication(42)
-        var data = Data([1])
+        var pixel = 1
         var captures = 0
         var sent: [Action] = []
         state.front = { target }
         state.currentWindow = { _ in window }
         state.capture = { window in
             captures += 1
-            return Frame(window: window, focus: focus, png: data)
+            return Frame(window: window, focus: focus, snapshot: try pixels(pixel))
         }
         state.perform = { action, _, _, done in
             sent.append(action)
@@ -101,7 +117,7 @@ extension Checks {
         let stale = request()
         state.share(stale)
         try await until { state.review != nil }
-        data = Data([2])
+        pixel = 2
         state.approve(stale)
         try await until { !state.supervised }
         try check(sent.count == 1 && state.status == Window.changed.message)
@@ -123,7 +139,7 @@ extension Checks {
         sent = []
         state.perform = { action, _, _, done in
             sent.append(action)
-            data.append(1)
+            pixel += 1
             done(nil)
         }
         state.share(request())

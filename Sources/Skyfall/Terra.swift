@@ -173,12 +173,13 @@ import Foundation
     }
 
     private func startThread() throws {
+        guard let request else { throw CancellationError() }
         try send(
             "thread/start",
             [
                 "model": Self.model, "modelProvider": "openai", "ephemeral": true,
-                "sandbox": "read-only", "approvalPolicy": "never", "baseInstructions": PlanRequest.rules,
-                "developerInstructions": PlanRequest.rules, "config": ["model_reasoning_effort": "low"],
+                "sandbox": "read-only", "approvalPolicy": "never", "baseInstructions": request.rules,
+                "developerInstructions": request.rules, "config": ["model_reasoning_effort": "low"],
             ])
     }
 
@@ -228,11 +229,7 @@ import Foundation
             try send("mcpServerStatus/list", ["threadId": id, "detail": "toolsAndAuthOnly"])
         } else if let request, let id = thread {
             try Self.verifyTools(result, disabled: disabledServers)
-            let input: [JSON] = [
-                ["type": "text", "text": request.prompt, "text_elements": []],
-                ["type": "image", "url": request.imageURL],
-            ]
-            try send("turn/start", ["threadId": id, "input": input, "effort": "low"])
+            try send("turn/start", ["threadId": id, "input": request.items, "effort": "low"])
             self.request = nil
         } else if result["turn"] == nil {
             throw invalid
