@@ -120,7 +120,7 @@ struct VoiceShelf: View {
                         Circle().fill(state.micOn ? Color.mint : Color.gray).frame(width: 7, height: 7)
                         Text(
                             state.micOn
-                                ? (state.busy && !state.planning && !state.openingBrowser
+                                ? (state.busy && !state.planning && !state.openingBrowser && !state.inserting
                                     ? "Review request" : session.phase.rawValue)
                                 : (session.textOnly
                                     ? (session.phase == .listening

@@ -88,6 +88,7 @@ final class Controller: ObservableObject {
         if launchReview != nil { launchReview = nil }
         operation = UUID()
         if planning { planning = false }
+        if inserting { inserting = false }
         if review != nil { review = nil }
         if textOffer != nil { textOffer = nil }
         if browserReview != nil { browserReview = nil }
@@ -604,7 +605,14 @@ final class Controller: ObservableObject {
             if case .key = action { clearSite() }
             endEditing()
             guard operation == id else { return }
-            try perform(action, target, nil) { [weak self] error in
+            var binding: Approval?
+            if case .type = action, let target, BrowserInput.chrome(target) {
+                beginInsertion()
+                binding = try Approval(
+                    id: id, window: currentWindow(target), focus: focused(target),
+                    current: { [weak self] in self?.operation == id })
+            }
+            try perform(action, target, binding) { [weak self] error in
                 guard let self, self.operation == id else { return }
                 if let error {
                     self.input = command
@@ -646,6 +654,15 @@ final class Controller: ObservableObject {
         }
     }
 
+    @Published private(set) var inserting = false
+
+    private func beginInsertion() {
+        // A review deadline expires the approval, not a verified edit already in progress.
+        timer?.cancel()
+        inserting = true
+        status = "Typing…"
+    }
+
     @Published var submission: Approval?
     var focused: (Target) throws -> AXUIElement = Desktop.focus
 
@@ -662,6 +679,7 @@ final class Controller: ObservableObject {
         else { throw Window.changed }
         endEditing()
         guard binding.id == operation else { return }
+        if case .type = action { beginInsertion() }
         var delivery = binding
         delivery.current = { [weak self] in self?.operation == binding.id }
         try perform(action, target, delivery) { [weak self] error in
@@ -692,7 +710,7 @@ final class Controller: ObservableObject {
     }
     var busy: Bool {
         launchReview != nil || openingBrowser || textOffer != nil || browserReview != nil || planning
-            || submission != nil
+            || submission != nil || inserting
             || sharing != nil || review != nil || listening
     }
 
@@ -1009,8 +1027,12 @@ final class Controller: ObservableObject {
                 }
                 endEditing()
                 guard operation == id else { return }
+                if case .type = review.action { beginInsertion() }
                 try perform(
-                    review.action, window.target, Approval(id: id, window: window, focus: fresh.focus)
+                    review.action, window.target,
+                    Approval(
+                        id: id, window: window, focus: fresh.focus,
+                        current: { [weak self] in self?.operation == id })
                 ) { [weak self] error in
                     guard let self, self.operation == id else { return }
                     if let error {

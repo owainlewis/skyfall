@@ -6,6 +6,40 @@ import Carbon
 #endif
 
 extension Checks {
+    static func verifyBrowserInput() async throws {
+        typealias Edit = BrowserInput.Edit
+        let empty = Edit(value: "", range: nil)
+        var typed = ""
+        try await BrowserInput.typeVerified("C++ 🐦", initial: empty) {
+            Edit(value: typed, range: nil)
+        } send: {
+            typed.append($0)
+        }
+        try check(typed == "C++ 🐦")
+        for changed in [false, true] {
+            typed = ""
+            var failed = false
+            do {
+                try await BrowserInput.typeVerified("hello", initial: empty) {
+                    if changed && !typed.isEmpty { throw Window.changed }
+                    return empty
+                } send: {
+                    typed.append($0)
+                }
+            } catch { failed = true }
+            try check(failed && typed == "h")
+        }
+        typed = ""
+        do {
+            try await BrowserInput.typeVerified("hello", initial: empty) {
+                Edit(value: "different", range: nil)
+            } send: {
+                typed.append($0)
+            }
+        } catch {}
+        try check(typed.isEmpty)
+    }
+
     static func browserChecks() async throws {
         try check(BrowserInput.pageKey(up: false) == kVK_PageDown)
         try check(BrowserInput.pageKey(up: true) == kVK_PageUp)
@@ -34,6 +68,9 @@ extension Checks {
         try check(BrowserInput.expectedValue(before: "", range: nil, text: "Swift") == "Swift")
         try check(BrowserInput.expectedValue(before: "old", range: nil, text: "Swift") == nil)
         try check(
+            BrowserInput.expectedValue(before: "", range: CFRange(location: NSNotFound, length: 0), text: "a")
+                == nil)
+        try check(
             BrowserInput.expectedValue(before: "🐦old", range: CFRange(location: 2, length: 3), text: "new")
                 == "🐦new")
         try check(
@@ -43,6 +80,7 @@ extension Checks {
             BrowserInput.expectedValue(before: "a", range: CFRange(location: 1, length: .max), text: "new")
                 == nil)
 
+        try await verifyBrowserInput()
         for phrase in ["open browser", "Open my browser.", "Open the browser!"] {
             try check(try Commands.parse(phrase) == .browser(.open))
         }

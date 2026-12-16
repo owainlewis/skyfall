@@ -28,7 +28,7 @@ enum BrowserInput {
     }
 
     static func emptySearch(_ target: Target, _ field: AXUIElement) -> Bool {
-        guard chrome(target), Desktop.attribute(field, kAXValueAttribute) as? String == "",
+        guard chrome(target), fieldValue(field) == "",
             let role = Desktop.attribute(field, kAXRoleAttribute) as? String
         else { return false }
         let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXPlaceholderValueAttribute]
@@ -48,7 +48,10 @@ enum BrowserInput {
     }
 
     static func expectedValue(before: String, range: CFRange?, text: String) -> String? {
-        if before.isEmpty { return text }
+        if before.isEmpty {
+            guard let range else { return text }
+            return range.location == 0 && range.length == 0 ? text : nil
+        }
         guard let range, range.location >= 0, range.length >= 0,
             range.location <= before.utf16.count, range.length <= before.utf16.count - range.location,
             let start = String.Index(String.Index(utf16Offset: range.location, in: before), within: before),
@@ -66,47 +69,96 @@ enum BrowserInput {
         return AXValueGetValue(raw as! AXValue, .cfRange, &range) ? range : nil
     }
 
+    private static func fieldValue(_ field: AXUIElement) -> String? {
+        if let value = Desktop.attribute(field, kAXValueAttribute) as? String { return value }
+        // An unavailable value is not evidence of an empty field.
+        return Desktop.attribute(field, kAXNumberOfCharactersAttribute) as? Int == 0 ? "" : nil
+    }
+
+    struct Edit {
+        let value: String
+        let range: CFRange?
+
+        func matches(_ edit: Edit) -> Bool {
+            value == edit.value && range?.location == edit.range?.location
+                && range?.length == edit.range?.length
+        }
+    }
+
+    // Wait for each edit to appear in the original field. Never re-send a key.
+    // A partially applied operation must not continue into a different control.
+    @MainActor static func typeVerified(
+        _ text: String, initial: Edit, read: () throws -> Edit, send: (Character) throws -> Void
+    ) async throws {
+        guard Commands.safe(text), text.allSatisfy({ $0.utf16.count <= 20 }),
+            let final = expectedValue(before: initial.value, range: initial.range, text: text)
+        else { throw Failure("Click an editable field in Chrome first.") }
+        guard final != initial.value else { throw Failure("That text is already selected. Nothing changed.") }
+        var prefix = ""
+        var previous = initial
+        for character in text {
+            prefix.append(character)
+            guard let expected = expectedValue(before: initial.value, range: initial.range, text: prefix),
+                try read().matches(previous)
+            else { throw Window.changed }
+            try send(character)
+            let cursor = (initial.range?.location ?? 0) + prefix.utf16.count
+            var applied = false
+            for _ in 0..<30 {
+                try await Task.sleep(for: .milliseconds(12))
+                let current = try read()
+                if current.value == expected,
+                    current.range.map({ $0.location == cursor && $0.length == 0 }) ?? initial.value.isEmpty,
+                    !current.matches(previous)
+                {
+                    previous = current
+                    applied = true
+                    break
+                }
+                guard current.value == previous.value || current.value == expected else {
+                    throw Window.changed
+                }
+            }
+            guard applied else {
+                throw Failure("Chrome didn’t confirm the edit. Check the field before trying again.")
+            }
+        }
+    }
+
     @MainActor static func insert(
         _ text: String, in field: AXUIElement, on target: Target,
         binding: Approval?, completion: @escaping (Error?) -> Void
     ) throws {
-        let window = try Window.current(target)
-        let range = selection(field)
-        guard binding == nil || binding?.window == window,
-            let before = Desktop.attribute(field, kAXValueAttribute) as? String,
-            let expected = expectedValue(before: before, range: range, text: text)
+        guard let binding, binding.current(), binding.window == (try Window.current(target)),
+            let before = fieldValue(field)
         else { throw Failure("Click an editable search or text field in Chrome first.") }
-        guard before != expected else { throw Failure("That text is already selected. Nothing changed.") }
-        // Use one field-directed write. A sequence of keystrokes could leak the
-        // remainder to a new field if the page moves focus during the edit.
-        let wholeField = before.isEmpty || (range?.location == 0 && range?.length == before.utf16.count)
-        let attribute = wholeField ? kAXValueAttribute : kAXSelectedTextAttribute
-        if binding?.searchOnly == true {
-            guard before.isEmpty, emptySearch(target, field) else { throw Window.changed }
-        }
-        let currentRange = selection(field)
-        guard try Window.current(target) == window, try CFEqual(Desktop.focus(target), field),
-            currentRange?.location == range?.location, currentRange?.length == range?.length,
-            Desktop.attribute(field, kAXValueAttribute) as? String == before,
-            Target.front == target
-        else { throw Window.changed }
-        guard AXUIElementSetAttributeValue(field, attribute as CFString, text as CFString) == .success
-        else {
-            throw Failure("Chrome refused this edit. Focus an editable field or say “Search Google for…”")
-        }
-        // No retry after delivery. A late update must never duplicate a request.
+        let initial = Edit(value: before, range: selection(field))
         Task { @MainActor in
-            for _ in 0..<10 {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard binding?.current() != false else { return }
-                guard (try? Window.current(target)) == window,
-                    let current = try? Desktop.focus(target), CFEqual(current, field)
-                else { return completion(Window.changed) }
-                if Desktop.attribute(field, kAXValueAttribute) as? String == expected {
-                    return completion(nil)
+            do {
+                guard binding.current() else { return }
+                if binding.searchOnly {
+                    guard before.isEmpty, emptySearch(target, field) else { throw Window.changed }
                 }
-            }
-            completion(Failure("Chrome didn’t confirm the text. Check the field before trying again."))
+                try await typeVerified(text, initial: initial) {
+                    guard binding.current(), try Window.current(target) == binding.window,
+                        try CFEqual(Desktop.focus(target), field),
+                        let value = fieldValue(field)
+                    else { throw Window.changed }
+                    return Edit(value: value, range: selection(field))
+                } send: { character in
+                    let units = Array(String(character).utf16)
+                    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
+                        let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false),
+                        binding.current(), Target.front == target
+                    else { throw Window.changed }
+                    for event in [down, up] {
+                        event.flags = []
+                        event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+                        event.postToPid(target.pid)
+                    }
+                }
+                completion(nil)
+            } catch { completion(error) }
         }
     }
 }

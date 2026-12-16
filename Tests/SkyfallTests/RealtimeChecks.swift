@@ -125,6 +125,20 @@ extension Checks {
         try finish("ordinary", args: type)
         try await until { controller.submission != nil }
         try check(sent.count == 4)
+        var delayed: Approval?
+        var callback: ((Error?) -> Void)?
+        controller.isSearchField = { _, _ in true }
+        controller.perform = { _, _, binding, done in
+            delayed = binding
+            callback = done
+        }
+        try turn("in-flight", "Type swift programming")
+        try finish("in-flight", args: type)
+        try await until { delayed != nil }
+        try check(controller.busy && delayed?.current() == true)
+        controller.interrupted()
+        callback?(nil)
+        try check(!controller.busy && delayed?.current() == false && controller.status.contains("Cancelled"))
         try turn("e")
         controller.stop()
         try finish("e")
