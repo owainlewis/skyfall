@@ -38,6 +38,11 @@ final class Controller: ObservableObject {
         if planning || openingBrowser { return "Working…" }
         return busy ? "Waiting for approval" : "Working…"
     }
+    @Published var realtimeEnabled = false
+    @Published private(set) var live: Realtime?
+    private var voiceInvalidated = false
+    private var voiceTarget: Target?
+    private var voiceWindow: Window?
     private var speechFailures = 0
     private var interpreting: TextOffer?
     private var interactedDuringRequest = false
@@ -61,6 +66,10 @@ final class Controller: ObservableObject {
 
     func stop() {
         micOn = false
+        live?.stop()
+        live = nil
+        voiceWindow = nil
+        voiceTarget = nil
         speechFailures = 0
         selectedBrowser = nil
         forget?.cancel()
@@ -108,14 +117,108 @@ final class Controller: ObservableObject {
             stop()
             return
         }
+        if realtimeEnabled {
+            guard let key = Realtime.key() else {
+                status = "Missing OpenAI key. Check your .env file."
+                return
+            }
+            let session = Realtime()
+            connect(session)
+            session.start(key: key)
+        } else {
+            micOn = true
+            startListening()
+        }
+    }
+
+    func connect(_ session: Realtime) {
+        stop()
+        live = session
         micOn = true
-        startListening()
+        status = "Ask a question or tell me what to do."
+        session.onFailure = { [weak self, weak session] reason in
+            guard let self, let session, self.live === session else { return }
+            self.stop()
+            self.status = reason
+        }
+        session.onSpeech = { [weak self, weak session] in
+            guard let self, let session, self.live === session else { return }
+            self.resetOperation()
+            self.voiceInvalidated = false
+            self.voiceTarget = self.front()
+            self.voiceWindow = self.voiceTarget.flatMap { try? self.currentWindow($0) }
+            self.status = "Listening…"
+        }
+        session.onAction = { [weak self, weak session] raw, words, zone in
+            guard let self, let session, self.live === session else { return }
+            do { try self.routeVoice(raw, words: words, zone: zone) } catch { self.fail(error) }
+        }
+    }
+
+    private func routeVoice(_ raw: String, words: String, zone: TimeZone) throws {
+        guard !voiceInvalidated, voiceTarget == front() else { throw Window.changed }
+        if let window = voiceWindow, try currentWindow(window.target) != window { throw Window.changed }
+        let invalid = Failure("Unsupported voice action. Please try one command.")
+        guard raw.utf8.count <= 4096,
+            let fields = try? JSONDecoder().decode([String: String].self, from: Data(raw.utf8)),
+            fields.count == Proposal.fieldCount(raw)
+        else { throw invalid }
+        var prompt = words
+        let proposal: Proposal
+        switch fields["action"] {
+        case "observe":
+            guard fields.count == 2, let instruction = fields["instruction"], Commands.safe(instruction)
+            else { throw invalid }
+            prompt = instruction
+            proposal = .observe
+        case "type":
+            guard fields.count == 2, let text = fields["text"], Commands.safe(text) else { throw invalid }
+            proposal = .act(.type(text))
+        case "enter" where fields.count == 1: proposal = .act(.key(.enter))
+        default:
+            proposal = try Proposal.decodeText(raw, zone: zone)
+            guard case .act(let proposed) = proposal else { throw invalid }
+            if let native = try? Commands.parse(words), matches(native, proposed) {
+                if case .launch(let name) = proposed, let browser = installedBrowser(name) {
+                    navigate(.open, original: words, browser: browser)
+                } else {
+                    input = words
+                    submit(browser: sessionBrowser)
+                }
+                return
+            }
+        }
+        let offer = TextOffer(id: operation, prompt: prompt, target: voiceTarget)
+        let screen = voiceWindow.map { Sharing(id: operation, prompt: prompt, window: $0, planner: planner) }
+        try present(proposal, offer: offer, screenOption: screen)
+    }
+
+    // Only an independently recognized local command may skip model review.
+    private func matches(_ native: Action, _ proposed: Action) -> Bool {
+        switch (native, proposed) {
+        case (.launch(let a), .launch(let b)):
+            if a.caseInsensitiveCompare(b) == .orderedSame { return true }
+            return a.caseInsensitiveCompare("Chrome") == .orderedSame && b == "Google Chrome"
+        case (.browser(.search(let a, let site)), .browser(.search(let b, let destination))):
+            let recent = lastSite.flatMap { $0.0 == front() && $0.2 > .now ? $0.1 : nil }
+            return a.caseInsensitiveCompare(b) == .orderedSame && (site ?? recent ?? .google) == destination
+        default: return native == proposed
+        }
     }
 
     // Session intent is independent of each short recognition stream. A mute
     // invalidates both the active turn and any pending request to reopen audio.
     private func complete(_ message: String, browser: URL? = nil) {
-        if micOn {
+        if let live {
+            resetOperation()
+            if let browser, let app = front() {
+                selectedBrowser = (app, browser)
+            } else if sessionBrowser == nil {
+                selectedBrowser = nil
+            }
+            status = message
+            live.finish(message)
+        } else if micOn {
             startListening(browser: browser, outcome: message)
         } else {
             resetOperation()
@@ -124,13 +227,20 @@ final class Controller: ObservableObject {
     }
 
     func interrupted() {
+        if live != nil { voiceInvalidated = true }
         guard busy, !preparing else { return }
         if let interpreting, interpreting.target == front() {
             interactedDuringRequest = true
             return
         }
         if recording && listeningInFrontApp && pausePhrase == nil { return }
-        if micOn { complete("Ready in " + (front()?.name ?? "the active app")) } else { stop() }
+        if live != nil {
+            complete("Cancelled because the active target changed.")
+        } else if micOn {
+            complete("Ready in " + (front()?.name ?? "the active app"))
+        } else {
+            stop()
+        }
     }
 
     private func startListening(browser: URL? = nil, outcome: String? = nil) {
@@ -412,6 +522,10 @@ final class Controller: ObservableObject {
             }
         } catch is Desktop.AppNotFound {
             guard operation == id else { return }
+            if live != nil {
+                fail(Failure("Couldn’t find that installed app."))
+                return
+            }
             showPanel()
             offer(command, target: target)
             if !useTerra {
@@ -489,6 +603,10 @@ final class Controller: ObservableObject {
         didSet {
             forget?.cancel()
             conversation = Conversation()
+            if live != nil {
+                stop()
+                return
+            }
             if micOn {
                 startListening(browser: sessionBrowser)
                 return
@@ -531,6 +649,10 @@ final class Controller: ObservableObject {
         resetOperation()
         remember(command, text, in: target)
         status = "Terra · " + text
+        if live != nil {
+            complete(status)
+            return
+        }
         if speakReplies { speak(text) }
         guard micOn else { return }
         if !speakReplies {
@@ -556,6 +678,10 @@ final class Controller: ObservableObject {
             return
         }
         launchReview = nil
+        if live != nil, let browser = installedBrowser(review.name) {
+            navigate(.open, original: review.offer.prompt, browser: browser)
+            return
+        }
         do {
             endEditing()
             guard operation == id else { return }
@@ -620,38 +746,44 @@ final class Controller: ObservableObject {
                     default: throw Window.changed
                     }
                 }
-                switch proposal {
-                case .observe:
-                    guard let screenOption else { throw Failure("Focus a visible window and try again.") }
-                    sharing = screenOption
-                    status = "Terra needs to see the current window. Review it before sharing."
-                    timeout(id, seconds: 60)
-                case .act(.launch(let name)):
-                    launchReview = LaunchReview(offer: offer, name: name)
-                    status = "Terra · Open " + name + "?"
-                    timeout(id, seconds: 30)
-                case .act(.browser(let command)):
-                    if case .calendar(let draft) = command { try draft.validateTime() }
-                    browserReview = BrowserReview(
-                        offer: offer, command: command, window: screenOption?.window)
-                    status = "Terra · " + command.description
-                    if case .calendar = command {
-                        status += ". Opening shares these details with Google. Save in Calendar to create."
-                    }
-                    timeout(id, seconds: 30)
-                case .act(let action):
-                    guard let target = offer.target else { throw Window.changed }
-                    try confirm(action, target: target)
-                case .answer(let text):
-                    answer(text, to: offer.prompt, in: offer.target)
-                default: throw Failure("Unsupported command.")
-                }
+                try present(proposal, offer: offer, screenOption: screenOption)
             } catch {
                 if operation == id {
                     input = offer.prompt
                     fail(error)
                 }
             }
+        }
+    }
+
+    private func present(_ proposal: Proposal, offer: TextOffer, screenOption: Sharing?) throws {
+        let id = offer.id
+        let source = live == nil ? "Terra · " : ""
+        switch proposal {
+        case .observe:
+            guard let screenOption else { throw Failure("Focus a visible window and try again.") }
+            sharing = screenOption
+            status = "Terra needs to see the current window. Review it before sharing."
+            timeout(id, seconds: 60)
+        case .act(.launch(let name)):
+            launchReview = LaunchReview(offer: offer, name: name)
+            status = source + "Open " + name + "?"
+            timeout(id, seconds: 30)
+        case .act(.browser(let command)):
+            if case .calendar(let draft) = command { try draft.validateTime() }
+            browserReview = BrowserReview(
+                offer: offer, command: command, window: screenOption?.window)
+            status = source + command.description
+            if case .calendar = command {
+                status += ". Opening shares these details with Google. Save in Calendar to create."
+            }
+            timeout(id, seconds: 30)
+        case .act(let action):
+            guard let target = offer.target else { throw Window.changed }
+            try confirm(action, target: target)
+        case .answer(let text):
+            answer(text, to: offer.prompt, in: offer.target)
+        default: throw Failure("Unsupported command.")
         }
     }
 

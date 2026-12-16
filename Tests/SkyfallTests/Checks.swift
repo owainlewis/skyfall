@@ -16,6 +16,10 @@ import SwiftUI
             }
         }
         @MainActor static func run() async throws {
+            if CommandLine.arguments.contains("realtime") {
+                try await Checks.liveConversation()
+                return
+            }
             if CommandLine.arguments.contains("rehearsal") {
                 try await Checks.rehearse()
                 return
@@ -216,6 +220,7 @@ import SwiftUI
         let id = state.operation
         state.hide()
         try check(hidden && id != state.operation)
+        try await realtimeChecks()
         try await calendarChecks()
         try await adversarial()
         try await browserChecks()

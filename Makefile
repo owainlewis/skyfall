@@ -11,9 +11,11 @@ COMPILE = xcrun swiftc -parse-as-library -swift-version 5 -sdk "$(SDK)" -target 
 
 .PHONY: build run test benchmark terra smoke
 build: $(APP)/Contents/MacOS/Skyfall
-$(APP)/Contents/MacOS/Skyfall: $(SRC) Resources/Info.plist Makefile
+$(APP)/Contents/MacOS/Skyfall: $(SRC) Sources/Skyfall/Orb.html Resources/Info.plist Makefile
 	mkdir -p $(APP)/Contents/MacOS
 	cp Resources/Info.plist $(APP)/Contents/
+	mkdir -p $(APP)/Contents/Resources
+	cp Sources/Skyfall/Orb.html $(APP)/Contents/Resources/
 	$(COMPILE) -O -whole-module-optimization $(SRC) -o $@
 	codesign --force --sign - --identifier org.skyfall.widget $(APP)
 	codesign --verify --strict $(APP)
@@ -49,6 +51,8 @@ package: build
 		-O -whole-module-optimization $(SRC) -o .build/Skyfall-other
 	bash scripts/package.sh
 
-.PHONY: rehearsal
+.PHONY: rehearsal realtime
+realtime: .build/checks
+	.build/checks realtime
 rehearsal: .build/checks
 	.build/checks rehearsal

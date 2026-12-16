@@ -69,7 +69,7 @@ enum Proposal: Equatable {
     case done
 
     // JSONSerialization collapses duplicate keys. All accepted schemas are flat.
-    private static func fieldCount(_ raw: String) -> Int {
+    static func fieldCount(_ raw: String) -> Int {
         var quoted = false
         var escaped = false
         var count = 0

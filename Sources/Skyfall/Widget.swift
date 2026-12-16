@@ -63,8 +63,10 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
         item.button?.action = #selector(raisePanel)
         item.button?.toolTip = "Skyfall · Control + Option + K"
         let preferences = UserDefaults.standard
+        state.realtimeEnabled = Realtime.key() != nil && !preferences.bool(forKey: "localVoice")
         if preferences.bool(forKey: "terraChat") { state.useTerra = true }
         state.speakReplies = preferences.bool(forKey: "speakReplies")
+        if state.realtimeEnabled { state.stop() }
         let view = NSHostingView(rootView: Widget(state: state))
         view.safeAreaRegions = []
         view.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
@@ -152,7 +154,13 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
                     case 1: delegate.toggle()
                     case 2:
                         delegate.show()
-                        delegate.state.voice()
+                        if delegate.state.realtimeEnabled && !delegate.state.micOn
+                            && !UserDefaults.standard.bool(forKey: "startedCloudVoice")
+                        {
+                            delegate.state.status = "Choose Start voice to stream audio to OpenAI."
+                        } else {
+                            delegate.state.voice()
+                        }
                     case 3: delegate.state.stop()
                     default: break
                     }
@@ -180,91 +188,105 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
 struct Widget: View {
     @ObservedObject var state: Controller
     @FocusState private var typing: Bool
+    @Environment(\.colorScheme) private var theme
+    @StateObject private var standby = Realtime()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Image(systemName: "waveform")
-                    .font(.headline).foregroundStyle(.white)
-                    .frame(width: 24, height: 24)
-                    .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 7))
-                    .accessibilityHidden(true)
-                Text("Skyfall").font(.headline)
-                    .help("\(Bundle.main.bundlePath) · PID \(getpid())")
-                Spacer()
-                Toggle("Terra AI", isOn: $state.useTerra)
-                    .onChange(of: state.useTerra) {
-                        UserDefaults.standard.set(state.useTerra, forKey: "terraChat")
-                    }
-                    .toggleStyle(.switch).controlSize(.small)
-                    .help(
-                        "Send unfamiliar commands, the app name and recent context to OpenAI Terra. Window images always require separate permission."
-                    )
-                Button {
-                    state.speakReplies.toggle()
-                    UserDefaults.standard.set(state.speakReplies, forKey: "speakReplies")
-                } label: {
-                    Image(systemName: state.speakReplies ? "speaker.wave.2.fill" : "speaker.slash")
-                }.buttonStyle(.plain).help(
-                    state.speakReplies ? "Mute spoken answers" : "Speak Terra’s answers"
-                )
-                .accessibilityLabel(state.speakReplies ? "Mute spoken answers" : "Speak Terra’s answers")
-                if state.supervised && !state.micOn {
-                    Button("Clear") { state.stop() }.help(
-                        "Cancel and clear context · Control + Option + Escape")
-                }
-                Button {
-                    state.hide()
-                } label: {
-                    Image(systemName: "chevron.down")
-                }.buttonStyle(.plain).accessibilityLabel("Hide Skyfall").help("Hide · Control + Option + K")
-                Button {
-                    NSApp.terminate(nil)
-                } label: {
-                    Image(systemName: "power")
-                }.buttonStyle(.plain).accessibilityLabel("Quit Skyfall").help("Quit Skyfall")
-            }
-            HStack(spacing: 12) {
-                Button {
-                    state.voice()
-                } label: {
-                    Label(state.talkTitle, systemImage: state.micOn ? "mic.slash.fill" : "mic.fill")
-                        .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 112, height: 40)
-                        .background(
-                            (state.micOn ? Color.red : .indigo).gradient,
-                            in: RoundedRectangle(cornerRadius: 10)
-                        )
-                        .contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(state.talkTitle)
-                    .help(
-                        "Control + Option + Space toggles continuous listening. Mute cancels the current request."
-                    )
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        if state.recording {
-                            Circle().fill(.red).frame(width: 8, height: 8)
-                        } else if state.planning || state.listening || state.openingBrowser {
-                            ProgressView().controlSize(.small)
-                        }
-                        Text(state.micStatus).font(.headline)
-                        Spacer()
-                        if !state.shortcutWarning.contains("Option + Space") {
-                            Text("⌃ ⌥ Space").font(.caption).foregroundStyle(.secondary)
-                                .accessibilityLabel("Control plus Option plus Space")
-                        }
-                    }
-                    Text(verbatim: state.status).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if !state.micOn && !state.busy {
+            if state.realtimeEnabled {
+                VoiceShelf(state: state, session: state.live ?? standby)
+            } else {
                 HStack {
-                    TextField("Type a command and press Return", text: $state.input)
-                        .textFieldStyle(.plain).font(.title3).focused($typing)
-                        .onSubmit { state.submit() }
-                    Image(systemName: "return").foregroundStyle(.secondary).accessibilityHidden(true)
-                }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 10))
+                    Image(systemName: "waveform")
+                        .font(.headline).foregroundStyle(.white)
+                        .frame(width: 24, height: 24)
+                        .background(Color.indigo.gradient, in: RoundedRectangle(cornerRadius: 7))
+                        .accessibilityHidden(true)
+                    Text("Skyfall").font(.headline)
+                        .help("\(Bundle.main.bundlePath) · PID \(getpid())")
+                    Spacer()
+                    Toggle("Terra AI", isOn: $state.useTerra)
+                        .onChange(of: state.useTerra) {
+                            UserDefaults.standard.set(state.useTerra, forKey: "terraChat")
+                        }
+                        .toggleStyle(.switch).controlSize(.small)
+                        .help(
+                            "Send unfamiliar commands, the app name and recent context to OpenAI Terra. Window images always require separate permission."
+                        )
+                    Button {
+                        state.speakReplies.toggle()
+                        UserDefaults.standard.set(state.speakReplies, forKey: "speakReplies")
+                    } label: {
+                        Image(systemName: state.speakReplies ? "speaker.wave.2.fill" : "speaker.slash")
+                    }.buttonStyle(.plain).help(
+                        state.speakReplies ? "Mute spoken answers" : "Speak Terra’s answers"
+                    )
+                    .accessibilityLabel(state.speakReplies ? "Mute spoken answers" : "Speak Terra’s answers")
+                    if state.supervised && !state.micOn {
+                        Button("Clear") { state.stop() }.help(
+                            "Cancel and clear context · Control + Option + Escape")
+                    }
+                    Button {
+                        state.hide()
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }.buttonStyle(.plain).accessibilityLabel("Hide Skyfall").help(
+                        "Hide · Control + Option + K")
+                    Button {
+                        NSApp.terminate(nil)
+                    } label: {
+                        Image(systemName: "power")
+                    }.buttonStyle(.plain).accessibilityLabel("Quit Skyfall").help("Quit Skyfall")
+                }
+                HStack(spacing: 12) {
+                    Button {
+                        state.voice()
+                    } label: {
+                        Label(state.talkTitle, systemImage: state.micOn ? "mic.slash.fill" : "mic.fill")
+                            .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 112, height: 40)
+                            .background(
+                                (state.micOn ? Color.red : .indigo).gradient,
+                                in: RoundedRectangle(cornerRadius: 10)
+                            )
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel(state.talkTitle)
+                        .help(
+                            "Control + Option + Space toggles continuous listening. Mute cancels the current request."
+                        )
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            if state.recording {
+                                Circle().fill(.red).frame(width: 8, height: 8)
+                            } else if state.planning || state.listening || state.openingBrowser {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(state.micStatus).font(.headline)
+                            Spacer()
+                            if !state.shortcutWarning.contains("Option + Space") {
+                                Text("⌃ ⌥ Space").font(.caption).foregroundStyle(.secondary)
+                                    .accessibilityLabel("Control plus Option plus Space")
+                            }
+                        }
+                        Text(verbatim: state.status).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if !state.micOn && !state.busy {
+                    HStack {
+                        TextField("Type a command and press Return", text: $state.input)
+                            .textFieldStyle(.plain).font(.title3).focused($typing)
+                            .onSubmit { state.submit() }
+                        Image(systemName: "return").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }.padding(9).background(.background, in: RoundedRectangle(cornerRadius: 10))
+                }
+                if !state.micOn && Realtime.key() != nil {
+                    Button("Use GPT Realtime") {
+                        state.stop()
+                        UserDefaults.standard.set(false, forKey: "localVoice")
+                        state.realtimeEnabled = true
+                    }
+                }
             }
             if state.needsAccessibility && (!state.busy || state.recording) {
                 HStack {
@@ -285,7 +307,9 @@ struct Widget: View {
                     }.help("Drag this copy of Skyfall into the Accessibility list.")
                 }.controlSize(.small)
             }
-            if state.useTerra {
+            if state.realtimeEnabled {
+                EmptyView()
+            } else if state.useTerra {
                 Text("While unmuted, unfamiliar speech and recent app context go to OpenAI.").font(.caption)
                     .foregroundStyle(.secondary)
             } else if !state.busy || state.recording {
@@ -336,7 +360,7 @@ struct Widget: View {
                                     y: geo.size.height * (point.y - box.minY) / box.height)
                         }
                     }
-                }.frame(maxWidth: 458, maxHeight: 220)
+                }.frame(maxWidth: state.realtimeEnabled ? 360 : 458, maxHeight: 220)
                 HStack {
                     Button("Approve once") { state.approve(review.id) }.buttonStyle(.borderedProminent)
                         .keyboardShortcut(.return, modifiers: .command)
@@ -354,8 +378,15 @@ struct Widget: View {
                     .orange)
             }
         }
-        .padding(16).frame(width: 500)
-        .background(.regularMaterial)
+        .padding(16).frame(width: state.realtimeEnabled ? 400 : 500)
+        .background {
+            if state.realtimeEnabled {
+                Color(red: 0.032, green: 0.033, blue: 0.045)
+            } else {
+                Rectangle().fill(.regularMaterial)
+            }
+        }
+        .environment(\.colorScheme, state.realtimeEnabled ? .dark : theme)
         .onAppear {
             state.refreshPermissions()
             typing = true

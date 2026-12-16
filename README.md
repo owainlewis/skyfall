@@ -1,12 +1,10 @@
 # Skyfall
 
-**Control your Mac by voice.** Say “Open browser”, “Go to YouTube” and “Search for Claude videos” in one continuous session. Turn on Terra AI for questions and follow-ups. Use the speaker button to hear answers.
+**Control your Mac by voice.** Say “Open browser”, “Go to YouTube” and “Search for Claude videos” in one continuous session. Use GPT Realtime for an interruptible spoken conversation or choose on-device dictation. Terra handles approved screen requests.
 
 [![CI](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml/badge.svg)](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml)
 [![Nightly](https://github.com/owainlewis/skyfall/actions/workflows/nightly.yml/badge.svg)](https://github.com/owainlewis/skyfall/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-6558dd)](LICENSE)
-
-<img src="docs/panel.png" width="500" alt="The Skyfall Mac widget shows Unmute beside the Control, Option and Space keys.">
 
 [Download nightly builds](https://github.com/owainlewis/skyfall/releases) · [Build from source](#install) · [How it works](ARCHITECTURE.md) · [Demo checklist](docs/demo.md) · [Contribute](CONTRIBUTING.md)
 
@@ -14,15 +12,26 @@ Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://o
 
 | What you want | What Skyfall uses | What leaves your Mac |
 | --- | --- | --- |
-| Talk or dictate | Apple’s built-in English speech recognition | No audio |
-| Launch apps, scroll, switch tabs or type | Native Mac controls | No model request |
+| GPT Realtime voice | OpenAI Realtime API | Microphone audio while on, transcripts, conversation and tool results. API usage is billable. |
+| On-device dictation | Apple’s built-in English speech recognition | No audio |
+| Run recognized local commands in dictation or text mode | Native Mac controls | No model request |
 | Visit a site or search | Your default browser | Website name or search terms go to the site through your browser |
 | Ask a question or interpret unfamiliar phrasing | GPT-6.1 Terra through Codex | The request after you choose **Ask Terra**, or automatically with **Terra AI** enabled, including the app name and recent context in chat |
 | Find and click a control or ask about a window | GPT-6.1 Terra through Codex | Your request, one approved window image and any relevant chat or step context |
 
 The screen planner is optional. Try your first command without a Codex account, an API key or a separate model download.
 
-## Try it in 30 seconds
+## GPT Realtime
+
+Put a single `OPENAI_API_KEY=...` entry in a private file at `~/Library/Application Support/Skyfall/.env`. A checkout built with `make run` also reads the project root’s ignored `.env` first. Restrict the file to your user with mode 600. Never include it in a release. The [Realtime API](https://developers.openai.com/api/docs/guides/realtime-websocket) uses separate API credentials from Codex.
+
+With a key installed, click **Start voice** or the orb. Wait for **Listening** and say “Open Calculator”. Try “Tell me about the piano”, interrupt mid-answer and ask “How many keys does it have?” Open the speech bubble for the last 30 transcript entries. **Mute** closes the connection and clears the session. The first cloud session requires a click. The mic shortcut works thereafter.
+
+Skyfall streams audio continuously to OpenAI while connected, including nearby voices. Keep private conversations out of earshot. The app sends tool results back for spoken confirmation. The model can ask for a screen observation, which always requires separate permission. Model proposals need review unless an independently transcribed local command matches. Insertion, Enter, tab closure and calendar drafts always need review. The model can mishear you. Check the target before approving.
+
+Use the **…** menu to type a command or switch to on-device dictation. With no key, the on-device controls appear automatically.
+
+## Try on-device dictation
 
 Skyfall stays visible beneath the menu bar. Drag its background if it covers what you need. Click the waveform menu item to bring it forward. You can also start with **“Open Google Chrome”** or the exact name of another installed HTTPS browser. Browser follow-ups stay in that browser.
 
@@ -101,23 +110,23 @@ Use one command per line, up to 500 UTF-8 bytes. Text after `type` is literal. W
 
 Grant only the features you need in **System Settings → Privacy & Security**. Launching an installed app by name needs none of these permissions.
 
-- **Microphone** for speech. Use installed US English speech assets. On macOS 26 with current build tools, Skyfall prefers SpeechAnalyzer. The older recognizer also requires **Speech Recognition**. Recognition stays on device. Type if unavailable.
+- **Microphone** for speech. Use installed US English speech assets. On macOS 26 with current build tools, Skyfall prefers SpeechAnalyzer. The older recognizer also requires **Speech Recognition**. In dictation mode recognition stays on device. Realtime sends your audio to OpenAI. Type if unavailable.
 - **Accessibility** for keys, scrolling, text insertion and verifying the target for visual requests. Add Skyfall in Settings if it is missing.
 - **Screen & System Audio Recording** for a visual request. Skyfall requests a still image of one window. It does not record system audio. Reopen after granting access.
 
-## Conversation
+## On-device dictation with Terra
 
 **Terra AI** starts off. Skyfall remembers your choice and the speaker setting on this Mac. With it off, unrecognized typed commands offer a one-time **Ask Terra · text only** choice. Unrecognized speech gives a hint and keeps listening. Turn Terra AI on to automatically send unfamiliar requests, including missing app names, to OpenAI. Try “Tell me about the piano” followed by “How many keys does it have?” or “Open VS Code”. Confirm any proposed action. A model answer is informational. The speaker button uses the system voice for replies.
 
 Chat keeps the last four requests and results in memory for the same app, including recent website commands and answers about shared screens. **Mute** clears context. It also expires after two minutes of inactivity. Mute before changing subjects or switching accounts. Skyfall has no live feed of the browser, so name the site when in doubt. For “What can you see?” and “Click the first one”, expect a separate sharing prompt for each new image.
 
-Skyfall uses on-device transcription, signed-in Codex for reasoning and the Mac voice for replies. It does not stream your microphone to OpenAI Realtime. You don't need a separate API key for this setup. If an active speech stream drops, Skyfall retries up to three times. Repeat the interrupted command when **Listening** returns.
+This mode uses on-device transcription, signed-in Codex for reasoning and the Mac voice for replies. You don't need a separate API key for this setup. If an active speech stream drops, Skyfall retries up to three times. Repeat the interrupted command when **Listening** returns.
 
 Speech pauses during planning, approvals and spoken replies. Wait for **Listening** before speaking again. Keep playback muted when the mic is active. Nearby voices can be mistaken for commands. Do not dictate secrets.
 
 ### Try a calendar conversation
 
-1. Enable **Terra AI** and the speaker, then **Unmute**. Say “Open Chrome and create an event in my calendar.”
+1. Click **Start voice** in Realtime or enable **Terra AI** and the speaker, then **Unmute** in dictation mode. Say “Open Chrome and create an event in my calendar.”
 2. After the question, wait for **Listening** and say “Tomorrow at ten thirty AM, call it Project check-in.” Stay in the same app for both turns.
 3. Review the browser, title, local time and duration. Choose **Open Google Calendar draft** to send the details to Google in a browser URL. The URL may appear in browser history.
 4. Check the account and details in Google Calendar. Click **Save** there to create the event or close the draft to discard it.
@@ -136,7 +145,7 @@ A changing caret, animation or clock can invalidate a review. A protected or ina
 
 Install and sign in to Codex CLI with `codex login` and access to `gpt-6.1-terra`. Tested with CLI 0.177.4. Skyfall checks `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and the Codex app resources for `codex`. Skyfall uses a local app-server process with **remote inference** and low reasoning effort. Use a trusted CLI and account configuration. Skyfall starts the server only for an approved Terra request.
 
-Skyfall uses the speech assets provided by macOS. You do not need to install or run a separate AI model. Audio stays on your Mac. See [the architecture](ARCHITECTURE.md) for how the app separates speech, commands and screen sharing.
+Skyfall uses the speech assets provided by macOS. You do not need to install or run a separate AI model. Audio stays on your Mac in on-device dictation mode. See [the architecture](ARCHITECTURE.md) for how the app separates speech, commands and screen sharing.
 
 ## Test
 
@@ -156,6 +165,7 @@ make test
 | `make smoke` | Show, resize, hide and reopen a panel and launch Calculator |
 | `make voice` | macOS 26, generated speech through the analyzer, then Calculator |
 | `make terra` | Two synthetic image requests to signed-in Codex |
+| `make realtime` | Billable OpenAI API check with the project .env, generated speech, silent Mac playback, simulated Calendar and a real Calculator launch |
 | `make rehearsal` | macOS 26, generated voice sequence with automatic pauses, simulated targets, signed-in Terra with synthetic prompts and image |
 
 The Terra check uses a generated red rectangle and never captures the desktop. Live model calls may incur charges. SwiftPM users can also run `swift test` with a working Xcode installation. Use the bundled build for permissions and normal use.

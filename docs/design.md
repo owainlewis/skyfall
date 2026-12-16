@@ -19,7 +19,9 @@ A single synthetic text classification with a fresh Codex CLI 0.177.4 process an
 
 ## Interaction
 
-A menu bar item opens a small floating panel above other windows. Show a mic, text entry, Terra AI switch, optional spoken answers and Mute. Use a global shortcut for speech and a separate panic key. Restore the previously focused app before input. Show permission guidance at the point of need. Keep typed input available if speech is unavailable. Stream [Apple Speech](https://developer.apple.com/documentation/speech/sfspeechaudiobufferrecognitionrequest) partials for feedback, require on-device recognition and offer typing if unavailable. Commit a final transcript once after a pause or manual early submission. The mic starts muted. Once unmuted, listen between commands until muted or hidden. Never act on a partial.
+With a configured OpenAI key the native panel offers an interruptible GPT Realtime session, a local WebGL voice orb and expandable transcript. A click starts cloud audio. Screen sharing and sensitive actions still require review. On-device dictation remains available.
+
+In dictation mode a menu bar item opens a small floating panel above other windows. Show a mic, text entry, Terra AI switch, optional spoken answers and Mute. Use a global shortcut for speech and a separate panic key. Restore the previously focused app before input. Show permission guidance at the point of need. Keep typed input available if speech is unavailable. Stream [Apple Speech](https://developer.apple.com/documentation/speech/sfspeechaudiobufferrecognitionrequest) partials for feedback, require on-device recognition and offer typing if unavailable. Commit a final transcript once after a pause or manual early submission. The mic starts muted. Once unmuted, listen between commands until muted or hidden. Never act on a partial.
 
 ## Data flow and boundary
 
@@ -41,7 +43,7 @@ Continuous multimodal inference, background control, Windows and Linux, unattend
 
 ## V1 implementation decisions
 
-- A floating nonactivating NSPanel ends editing before input and remains visible until explicitly hidden. Control Option K toggles it, Control Option Space unmutes or mutes the mic, and Control Option Escape stops pending work. English recognition requires on-device support. There is no remote speech fallback.
+- A floating nonactivating NSPanel ends editing before input and remains visible until explicitly hidden. Control Option K toggles it, Control Option Space unmutes or mutes the mic, and Control Option Escape stops pending work. Dictation requires on-device English recognition. It never silently switches to cloud speech.
 - Local Enter and closing a tab need confirmation against the same window and focus. The visual planner has a narrower action set of one click, one literal insertion, an answer or completion. Text planning can propose a restricted navigation key, launch, visit or search after confirmation. No shell access.
 - Sharing targets one front window. Coordinates use normalized top-left fractions and native Quartz bounds. A second capture with matching pixel digest and focus favors rejecting changing screens over guessing. Each continuation requires explicit approval to send another frame. Stop on unchanged pixels, a target change or four approved actions.
 - SwiftPM describes the project. Make builds the app bundle and offline checks directly with swiftc, including on systems where the SwiftPM driver is unavailable. See [verification and measurements](../README.md#verification) and [the implementation](../ARCHITECTURE.md).

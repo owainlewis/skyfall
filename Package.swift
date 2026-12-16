@@ -5,7 +5,7 @@ let package = Package(
     name: "Skyfall",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "Skyfall"),
+        .executableTarget(name: "Skyfall", resources: [.copy("Orb.html")]),
         .testTarget(name: "SkyfallTests", dependencies: ["Skyfall"])
     ]
 )

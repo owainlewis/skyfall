@@ -9,6 +9,6 @@
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
-    <key>NSMicrophoneUsageDescription</key><string>Listen to a command when you start dictation.</string>
+    <key>NSMicrophoneUsageDescription</key><string>While unmuted, Realtime sends audio to OpenAI. On-device dictation keeps audio on this Mac.</string>
     <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe your English command on this Mac.</string>
 </dict></plist>

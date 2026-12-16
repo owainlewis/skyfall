@@ -4,7 +4,8 @@ Skyfall is a native macOS command panel. Speech recognition, command routing, mo
 
 | Job | Implementation | Data leaving Skyfall |
 | --- | --- | --- |
-| Turn speech into text | Apple’s on-device US English speech recognition | Audio goes to the macOS speech framework on this Mac. Skyfall never uploads it. |
+| Real-time conversation | GPT Realtime 2.1 via WebSocket | Audio, tool outputs and the local date and zone while voice is active |
+| Dictation | Apple’s on-device US English speech recognition | Audio goes to the macOS speech framework on this Mac. No audio uploads in dictation mode. |
 | Match and execute common commands | A Swift parser and native Mac APIs | The destination app receives the requested input. No network request or screenshot is needed. |
 | Navigate or search | NSWorkspace and the default browser | HTTPS destination and search terms reach the site |
 | Interpret unfamiliar phrasing, answer and resolve references | GPT-6.1 Terra via Codex | Approved text, or requests with app name and recent history when chat is enabled |
@@ -16,7 +17,7 @@ Skyfall ships no model weights, installs no inference server and offers no third
 
 “Open Calculator” needs a transcript and an exact app-name match. Giving a general-purpose model the screen for that task adds latency and exposes unrelated information. The local parser handles it directly. “Find the inspector button” depends on what is visible, so Skyfall offers a separate, supervised Terra request.
 
-We tried both speech paths with generated “open Calculator” audio. Apple finished in 46, 51 and 272 ms after the final audio buffer. Sending a finished WAV to OpenAI GPT-6.3 Astra through Codex took 4.60 s cold and 2.69 s warm to return a transcript. These were small trials with different timing boundaries. Apple can process audio while the user speaks and keeps it on the Mac. No audio upload path ships in v1.
+We tried both speech paths with generated “open Calculator” audio. Apple finished in 46, 51 and 272 ms after the final audio buffer. Sending a finished WAV to OpenAI GPT-6.3 Astra through Codex took 4.60 s cold and 2.69 s warm to return a transcript. These were small trials with different timing boundaries. Apple can process audio while the user speaks and keeps it on the Mac. This earlier transcription trial used a different path from the streaming voice mode.
 
 Recognition is fallible. A separate synthetic “type hello world” sample was misheard. Partial results never trigger input. Users can type when exact spelling matters.
 
@@ -24,7 +25,14 @@ Recognition is fallible. A separate synthetic “type hello world” sample was 
 
 ```mermaid
 flowchart TD
-    Mic[Microphone] --> Speech[Apple speech on this Mac]
+    Mic[Microphone] -->|Start voice| Voice[OpenAI Realtime session]
+    Voice -->|Spoken answers| Playback[Mac audio output]
+    Voice -->|One completed tool call| Gate[Validate proposal and target]
+    Gate -->|Matches final local command| Router
+    Gate -->|Needs review| Confirm
+    Gate -->|Visual task| Share
+    Execute -->|Realtime tool result| Voice
+    Mic -->|On-device dictation| Speech[Apple speech on this Mac]
     Speech -->|Final transcript after a pause| Router
     Text[Typed command] --> Router[Controller and Swift parser]
     Router -->|Supported command| Local[Native action]
@@ -47,6 +55,14 @@ flowchart TD
 
 Declining either prompt ends the request. Stop, timeout, failed checks and unexpected input cancel pending work.
 
+## Realtime voice
+
+[Realtime.swift](Sources/Skyfall/Realtime.swift) owns one ephemeral WebSocket per session. An unmute opens the connection to OpenAI using a user-owned key read from disk. Only the local executable reads the key. [VoiceAudio.swift](Sources/Skyfall/VoiceAudio.swift) uses AVAudioEngine voice processing for echo cancellation, converts microphone samples to 24 kHz mono signed PCM16 and plays streamed speech through an AVAudioPlayerNode. A bounded queue serializes writes. Mute closes the socket, cancels playback and invalidates pending work. Network or device failure stops the session visibly. No retry replays an action.
+
+Server voice activity detection commits after 700 ms of silence. Skyfall creates one response per committed item and checks a per-response token. New speech interrupts playback and truncates unplayed audio in the session. Only a completed response may propose a single `mac_action`. The controller compares that proposal with the separate input transcript before allowing an exact native command. Other actions use the same reviews as the Terra path. Visual requests share a window only after permission. Tool results return to the voice model with further actions disabled for that reply. Skyfall displays up to 30 transcript entries in memory. Provider retention is separate.
+
+[VoiceOrb.swift](Sources/Skyfall/VoiceOrb.swift) hosts an offline copy of the particle and mesh renderer from agent-realtime-chat. The nonpersistent WebKit view receives the phase, a numeric volume level and reduced-motion preference. Its content security policy blocks external resources. The native SwiftUI panel handles all input.
+
 ## App and input
 
 [Widget.swift](Sources/Skyfall/Widget.swift) hosts a SwiftUI view in a nonactivating AppKit panel. An LSUIElement app provides the menu bar item and Carbon hotkeys. The panel starts below the menu bar on the right and stays visible across apps, command dispatch and browser follow-ups. It ends editing before dispatch. Only Hide or the panel shortcut orders it out. The menu bar waveform always raises the panel. The idle panel checks Accessibility and links to the relevant Settings pane without modifying permissions.
@@ -55,7 +71,7 @@ Declining either prompt ends the request. Stop, timeout, failed checks and unexp
 
 [LiveSpeech.swift](Sources/Skyfall/LiveSpeech.swift) uses SpeechAnalyzer on supported macOS 26 systems. [Speech.swift](Sources/Skyfall/Speech.swift) requires on-device recognition on the older SFSpeechRecognizer path. Each explicit unmute starts a session. Each utterance has a separate operation ID. Idle recognition streams renew after 45 seconds, deferring renewal by up to 10 seconds for active speech, and resume after actions, answers and recoverable errors. An 850 ms stable transcript requests finalization. Audio activity can defer that request until 600 ms of quiet, with at most two extra seconds for noise. Only the final transcript can dispatch. The mic pauses during planning, approvals and spoken answers. Mute, Hide or the global stop shortcut cancels work, clears context and prevents late callbacks from restarting the mic. The session never starts automatically on launch. Speech does not authenticate a speaker.
 
-When an active stream fails or finalization times out, the controller invalidates the old operation before retrying after 100, 200 and 400 ms. A successful final transcript resets the retry budget. Permission and startup errors stop listening. During text interpretation, same-app input allows a conversational answer or a fresh browser review, while invalidating focus-dependent proposals. The mic remains turn-based. No audio is streamed to a remote voice session.
+When an active stream fails or finalization times out, the controller invalidates the old operation before retrying after 100, 200 and 400 ms. A successful final transcript resets the retry budget. Permission and startup errors stop listening. During text interpretation, same-app input allows a conversational answer or a fresh browser review, while invalidating focus-dependent proposals. Dictation remains turn-based and does not stream audio to a remote voice session.
 
 [Commands.swift](Sources/Skyfall/Commands.swift) matches complete commands. NSWorkspace opens installed apps by name. Process-directed CGEvents send navigation, scrolling and approved clicks. Accessibility inserts literal text without the clipboard. Input requires an accessible target and rejects detected secure fields. Spoken text insertion, Enter and closing a browser tab require approval against the same window and focus, expiring after 15 seconds.
 

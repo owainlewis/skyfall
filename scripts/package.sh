@@ -8,6 +8,8 @@ app="$stage/Skyfall.app"
 exe="Contents/MacOS/Skyfall"
 mkdir -p "$app/Contents/MacOS" dist
 cp Resources/Info.plist "$app/Contents/"
+mkdir -p "$app/Contents/Resources"
+cp Sources/Skyfall/Orb.html "$app/Contents/Resources/"
 xcrun lipo -create ".build/Skyfall.app/$exe" .build/Skyfall-other -output "$app/$exe"
 codesign --force --sign - --identifier org.skyfall.widget "$app"
 archive=Skyfall-macOS-universal.zip
@@ -20,6 +22,7 @@ codesign --verify --strict --all-architectures "$extracted"
 xcrun lipo "$extracted/$exe" -verify_arch arm64 x86_64
 plutil -lint "$extracted/Contents/Info.plist"
 test -x "$extracted/$exe"
+cmp Sources/Skyfall/Orb.html "$extracted/Contents/Resources/Orb.html"
 cmp "$app/$exe" "$extracted/$exe"
 mv "$stage/$archive" "dist/$archive"
 cd dist

@@ -191,8 +191,25 @@ enum Desktop {
     ) throws {
         if case .launch(let name) = action {
             let url = try application(name)
-            NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
-                DispatchQueue.main.async { completion(error) }
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: url, configuration: config) { app, error in
+                Task { @MainActor in
+                    guard let app, error == nil else {
+                        completion(error ?? Failure("Could not open the app."))
+                        return
+                    }
+                    // Launch Services may acknowledge the request before the app is active.
+                    for _ in 0..<60 {
+                        if NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
+                        {
+                            completion(nil)
+                            return
+                        }
+                        try? await Task.sleep(for: .milliseconds(50))
+                    }
+                    completion(Failure("Launch requested. Couldn’t verify the app came to the front."))
+                }
             }
             return
         }

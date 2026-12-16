@@ -1,0 +1,624 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<style>body{margin:0;overflow:hidden;background:#070709}canvas{width:100vw;height:100vh;display:block}</style>
+<canvas id="spaceCanvas"></canvas>
+<script>
+// Skyfall adaptation of the liquid mesh and particle shaders in agent-realtime-chat.
+const spaceCanvas = document.getElementById('spaceCanvas');
+let voiceMode = 'off', voiceActive = false, runningTaskCount = 0, energy = 0;
+let smoothPointerX = 0, smoothPointerY = 0, pointerX = 0, pointerY = 0;
+let shockProgress = 1, shockTone = [0.95, 0.94, 0.91];
+function buildSubdividedIcosahedron(subdivisions) {
+  const phi = (1 + Math.sqrt(5)) / 2;
+  let verts = [
+    [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
+    [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
+    [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1],
+  ].map(([x, y, z]) => {
+    const len = Math.hypot(x, y, z);
+    return [x / len, y / len, z / len];
+  });
+
+  let faces = [
+    [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+    [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+    [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+    [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1],
+  ];
+
+  for (let s = 0; s < subdivisions; s++) {
+    const midCache = new Map();
+    const nextFaces = [];
+    const getMid = (a, b) => {
+      const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+      if (midCache.has(key)) return midCache.get(key);
+      const va = verts[a];
+      const vb = verts[b];
+      const mx = (va[0] + vb[0]) * 0.5;
+      const my = (va[1] + vb[1]) * 0.5;
+      const mz = (va[2] + vb[2]) * 0.5;
+      const len = Math.hypot(mx, my, mz);
+      const idx = verts.length;
+      verts.push([mx / len, my / len, mz / len]);
+      midCache.set(key, idx);
+      return idx;
+    };
+    for (const [a, b, c] of faces) {
+      const ab = getMid(a, b);
+      const bc = getMid(b, c);
+      const ca = getMid(c, a);
+      nextFaces.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]);
+    }
+    faces = nextFaces;
+  }
+
+  const edgeSet = new Set();
+  const linePositions = [];
+  for (const [a, b, c] of faces) {
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const key = u < v ? `${u}_${v}` : `${v}_${u}`;
+      if (!edgeSet.has(key)) {
+        edgeSet.add(key);
+        linePositions.push(...verts[u], ...verts[v]);
+      }
+    }
+  }
+  return new Float32Array(linePositions);
+}
+
+function buildFibonacciCloud(count) {
+  const data = new Float32Array(count * 4); // x, y, z, seed
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < count; i++) {
+    const y = 1 - (i / (count - 1)) * 2;
+    const r = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = goldenAngle * i;
+    data[i * 4 + 0] = Math.cos(theta) * r;
+    data[i * 4 + 1] = y;
+    data[i * 4 + 2] = Math.sin(theta) * r;
+    data[i * 4 + 3] = (Math.sin(i * 12.9898) * 43758.5453) % 1;
+  }
+  return data;
+}
+
+function buildOrbitalRing(count, radius, tiltX, tiltZ) {
+  const data = new Float32Array(count * 4);
+  const cx = Math.cos(tiltX), sx = Math.sin(tiltX);
+  const cz = Math.cos(tiltZ), sz = Math.sin(tiltZ);
+  for (let i = 0; i < count; i++) {
+    const a = (i / count) * Math.PI * 2;
+    let x = Math.cos(a) * radius;
+    let y = 0;
+    let z = Math.sin(a) * radius;
+    // Tilt X
+    const y1 = y * cx - z * sx;
+    const z1 = y * sx + z * cx;
+    // Tilt Z
+    const x2 = x * cz - y1 * sz;
+    const y2 = x * sz + y1 * cz;
+    data[i * 4 + 0] = x2;
+    data[i * 4 + 1] = y2;
+    data[i * 4 + 2] = z1;
+    data[i * 4 + 3] = a;
+  }
+  return data;
+}
+
+function buildSpaceDust(count) {
+  const data = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const u = ((Math.sin(i * 78.233 + 1.1) * 43758.5453) % 1 + 1) % 1;
+    const v = ((Math.sin(i * 39.425 + 4.7) * 23421.631) % 1 + 1) % 1;
+    const w = ((Math.sin(i * 19.173 + 9.2) * 19283.417) % 1 + 1) % 1;
+    data[i * 4 + 0] = (u - 0.5) * 6.5;
+    data[i * 4 + 1] = (v - 0.5) * 4.4;
+    data[i * 4 + 2] = -1.2 - w * 3.8;
+    data[i * 4 + 3] = w;
+  }
+  return data;
+}
+
+function initWebGL2Scene() {
+  const gl = spaceCanvas.getContext("webgl2", {
+    antialias: true,
+    alpha: false,
+    powerPreference: "low-power",
+  });
+  if (!gl) return null;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.error(gl.getShaderInfoLog(sh));
+      return null;
+    }
+    return sh;
+  }
+
+  function createProg(vsSrc, fsSrc) {
+    const vs = compile(gl.VERTEX_SHADER, vsSrc);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return null;
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      console.error(gl.getProgramInfoLog(prog));
+      return null;
+    }
+    return prog;
+  }
+
+  // Shared organic 3D spherical curl/harmonic displacement
+  const NOISE_GLSL = `
+    float gyroid(vec3 p) {
+      return dot(sin(p), cos(p.yzx));
+    }
+    vec3 displaceSphere(vec3 n, float t, float bass, float mid, float high, float shock) {
+      float g1 = gyroid(n * 2.6 + vec3(t * 0.42, -t * 0.31, t * 0.25));
+      float g2 = gyroid(n * 5.2 - vec3(t * 0.72, t * 0.54, -t * 0.48));
+      float harmonic = sin(n.y * 6.0 - t * 3.2) * cos(n.x * 4.5 + t * 2.1);
+      float shockRing = exp(-pow((n.y * 0.5 + 0.5) - shock, 2.0) * 38.0) * (1.0 - shock) * 0.16;
+      float amp = 0.032 + bass * 0.12 + mid * 0.085;
+      float detail = (0.012 + high * 0.055) * g2;
+      float wave = (0.015 + mid * 0.075) * harmonic;
+      float radial = 1.0 + g1 * amp + detail + wave + shockRing + bass * 0.065;
+      return n * radial;
+    }
+    mat3 rotXY(float rx, float ry) {
+      float cx = cos(rx), sx = sin(rx);
+      float cy = cos(ry), sy = sin(ry);
+      return mat3(
+        cy, 0.0, -sy,
+        sx * sy, cx, sx * cy,
+        cx * sy, -sx, cx * cy
+      );
+    }
+  `;
+
+  // 1. Background volumetric studio glow quad
+  const bgProg = createProg(
+    `#version 300 es
+    in vec2 aPos;
+    out vec2 vUv;
+    void main() {
+      vUv = aPos * 0.5 + 0.5;
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }`,
+    `#version 300 es
+    precision highp float;
+    in vec2 vUv;
+    uniform vec2 uRes;
+    uniform float uOffsetX;
+    uniform float uEnergy;
+    uniform vec3 uPrimary;
+    uniform vec3 uSecondary;
+    out vec4 fragColor;
+    void main() {
+      vec2 p = (vUv - 0.5) * vec2(uRes.x / max(1.0, uRes.y), 1.0);
+      p.x -= uOffsetX * 0.5 * (uRes.x / max(1.0, uRes.y));
+      float d = length(p);
+      vec3 base = vec3(0.027, 0.027, 0.035);
+      float core = exp(-d * d * (3.8 - uEnergy * 0.9)) * (0.14 + uEnergy * 0.12);
+      float rim = exp(-pow(d - 0.28, 2.0) * 26.0) * (0.04 + uEnergy * 0.05);
+      vec3 col = base + uPrimary * core + uSecondary * rim;
+      // Subtle film vignette
+      col *= smoothstep(1.35, 0.25, length(vUv - 0.5));
+      fragColor = vec4(col, 1.0);
+    }`
+  );
+
+  // 2. Woven 3D geodesic filament shell
+  const meshProg = createProg(
+    `#version 300 es
+    in vec3 aPos;
+    uniform float uTime;
+    uniform float uAspect;
+    uniform float uOffsetX;
+    uniform float uScale;
+    uniform float uRotX;
+    uniform float uRotY;
+    uniform float uBass;
+    uniform float uMid;
+    uniform float uHigh;
+    uniform float uShock;
+    out float vDepth;
+    out float vFresnel;
+    out float vDisplace;
+    ${NOISE_GLSL}
+    void main() {
+      vec3 n = normalize(aPos);
+      vec3 dPos = displaceSphere(n, uTime, uBass, uMid, uHigh, uShock);
+      vDisplace = length(dPos) - 1.0;
+      mat3 R = rotXY(uRotX, uRotY);
+      vec3 p = R * (dPos * uScale);
+      vec3 rn = normalize(R * n);
+      vFresnel = pow(1.0 - abs(rn.z), 2.1);
+      float camZ = 4.2;
+      float z = camZ - p.z;
+      vDepth = clamp((p.z + uScale) / (2.0 * uScale), 0.0, 1.0);
+      float fov = 2.05;
+      gl_Position = vec4((p.x * fov) / (z * uAspect) + uOffsetX, (p.y * fov) / z, -p.z * 0.1, 1.0);
+    }`,
+    `#version 300 es
+    precision highp float;
+    in float vDepth;
+    in float vFresnel;
+    in float vDisplace;
+    uniform vec3 uPrimary;
+    uniform vec3 uSecondary;
+    uniform float uEnergy;
+    out vec4 fragColor;
+    void main() {
+      vec3 col = mix(uSecondary, uPrimary, clamp(vDepth * 0.7 + vFresnel * 0.55 + vDisplace * 2.0, 0.0, 1.0));
+      float alpha = (0.045 + pow(vDepth, 1.7) * 0.22 + vFresnel * 0.28) * (0.78 + uEnergy * 0.65);
+      fragColor = vec4(col, alpha);
+    }`
+  );
+
+  // 3. 5,000-Particle Cymatic Cloud (with depth-of-field bokeh)
+  const cloudProg = createProg(
+    `#version 300 es
+    in vec4 aData;
+    uniform float uTime;
+    uniform float uAspect;
+    uniform float uDpr;
+    uniform float uOffsetX;
+    uniform float uScale;
+    uniform float uRotX;
+    uniform float uRotY;
+    uniform float uBass;
+    uniform float uMid;
+    uniform float uHigh;
+    uniform float uShock;
+    out float vDepth;
+    out float vFresnel;
+    out float vSeed;
+    out float vBoost;
+    ${NOISE_GLSL}
+    void main() {
+      vec3 n = normalize(aData.xyz);
+      vSeed = abs(aData.w);
+      vec3 dPos = displaceSphere(n, uTime, uBass, uMid, uHigh, uShock);
+      // Slight radial breathing shimmer per particle
+      float shimmer = sin(uTime * 2.4 + vSeed * 25.0) * (0.008 + uHigh * 0.032);
+      dPos *= (1.015 + shimmer);
+      vBoost = clamp((length(dPos) - 0.96) * 3.8, 0.0, 1.0);
+      mat3 R = rotXY(uRotX, uRotY);
+      vec3 p = R * (dPos * uScale);
+      vec3 rn = normalize(R * n);
+      vFresnel = pow(1.0 - abs(rn.z), 1.9);
+      float camZ = 4.2;
+      float z = camZ - p.z;
+      vDepth = clamp((p.z + uScale) / (2.0 * uScale), 0.0, 1.0);
+      float fov = 2.05;
+      gl_Position = vec4((p.x * fov) / (z * uAspect) + uOffsetX, (p.y * fov) / z, -p.z * 0.1, 1.0);
+      float baseSize = mix(1.8, 4.8, pow(vDepth, 1.6)) + vFresnel * 2.2 + uHigh * 1.4;
+      gl_PointSize = baseSize * uDpr * 0.25 * (0.75 + vSeed * 0.55);
+    }`,
+    `#version 300 es
+    precision highp float;
+    in float vDepth;
+    in float vFresnel;
+    in float vSeed;
+    in float vBoost;
+    uniform vec3 uPrimary;
+    uniform vec3 uSecondary;
+    uniform vec3 uShockTone;
+    uniform float uShock;
+    uniform float uEnergy;
+    out vec4 fragColor;
+    void main() {
+      vec2 c = gl_PointCoord - 0.5;
+      float r = length(c) * 2.0;
+      if (r > 1.0) discard;
+      // Crisp bright pinprick in front, soft bokeh in back
+      float softness = mix(0.25, 0.82, vDepth);
+      float sprite = smoothstep(1.0, softness * 0.18, r);
+      sprite = pow(sprite, mix(1.3, 2.2, vDepth));
+      vec3 col = mix(uSecondary, uPrimary, clamp(vDepth * 0.65 + vFresnel * 0.6 + vBoost * 0.35, 0.0, 1.0));
+      col = mix(col, vec3(1.0, 0.99, 0.96), pow(vDepth * vFresnel, 1.6) * 0.65);
+      col = mix(col, uShockTone, (1.0 - uShock) * 0.55);
+      float alpha = sprite * (0.14 + pow(vDepth, 1.6) * 0.68 + vFresnel * 0.25) * (0.8 + uEnergy * 0.45);
+      fragColor = vec4(col, alpha);
+    }`
+  );
+
+  // 4. Gyroscopic 3D Worker Ring & Space Dust shader
+  const dustProg = createProg(
+    `#version 300 es
+    in vec4 aData;
+    uniform float uTime;
+    uniform float uAspect;
+    uniform float uDpr;
+    uniform float uOffsetX;
+    uniform float uRotX;
+    uniform float uRotY;
+    uniform float uMode; // 0 = dust, 1 = orbital ring
+    uniform float uOpacity;
+    uniform float uScale;
+    out float vAlpha;
+    ${NOISE_GLSL}
+    void main() {
+      vec3 p = aData.xyz;
+      float seed = aData.w;
+      if (uMode < 0.5) {
+        p.x += sin(uTime * 0.12 + seed * 12.0) * 0.15;
+        p.y += cos(uTime * 0.1 + seed * 9.0) * 0.12;
+        p.x -= uRotY * 0.35;
+        p.y += uRotX * 0.25;
+        float z = 4.2 - p.z;
+        float fov = 2.05;
+        gl_Position = vec4((p.x * fov) / (z * uAspect) + uOffsetX * 0.35, (p.y * fov) / z, 0.0, 1.0);
+        gl_PointSize = (1.1 + seed * 1.5) * uDpr;
+        vAlpha = (0.12 + 0.16 * (0.5 + 0.5 * sin(uTime * 0.9 + seed * 20.0))) * uOpacity;
+      } else {
+        mat3 R = rotXY(uRotX * 0.65, uRotY * 1.6 + uTime * 0.55);
+        vec3 rp = R * (p * uScale);
+        float z = 4.2 - rp.z;
+        float depth = clamp((rp.z + uScale * 1.4) / (2.8 * uScale), 0.0, 1.0);
+        float fov = 2.05;
+        gl_Position = vec4((rp.x * fov) / (z * uAspect) + uOffsetX, (rp.y * fov) / z, 0.0, 1.0);
+        float pulse = 0.6 + 0.4 * sin(seed * 6.0 - uTime * 3.0);
+        gl_PointSize = (1.6 + depth * 2.4 * pulse) * uDpr;
+        vAlpha = (0.15 + depth * 0.68) * pulse * uOpacity;
+      }
+    }`,
+    `#version 300 es
+    precision highp float;
+    in float vAlpha;
+    uniform vec3 uColor;
+    out vec4 fragColor;
+    void main() {
+      float r = length(gl_PointCoord - 0.5) * 2.0;
+      if (r > 1.0) discard;
+      float a = smoothstep(1.0, 0.15, r) * vAlpha;
+      fragColor = vec4(uColor, a);
+    }`
+  );
+
+  if (!bgProg || !meshProg || !cloudProg || !dustProg) return null;
+
+  function makeVao(data, strideFloats, loc = 0) {
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, strideFloats, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
+    return { vao, count: data.length / strideFloats };
+  }
+
+  const bgVao = makeVao(new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), 2);
+  const meshLines = buildSubdividedIcosahedron(2);
+  const meshVao = makeVao(meshLines, 3);
+  const cloudVao = makeVao(buildFibonacciCloud(5200), 4);
+  const dustVao = makeVao(buildSpaceDust(220), 4);
+  const ring1Vao = makeVao(buildOrbitalRing(220, 1.38, 0.55, 0.25), 4);
+  const ring2Vao = makeVao(buildOrbitalRing(180, 1.52, -0.72, -0.4), 4);
+
+  const uBg = {
+    res: gl.getUniformLocation(bgProg, "uRes"),
+    offsetX: gl.getUniformLocation(bgProg, "uOffsetX"),
+    energy: gl.getUniformLocation(bgProg, "uEnergy"),
+    primary: gl.getUniformLocation(bgProg, "uPrimary"),
+    secondary: gl.getUniformLocation(bgProg, "uSecondary"),
+  };
+  const uMesh = {
+    time: gl.getUniformLocation(meshProg, "uTime"),
+    aspect: gl.getUniformLocation(meshProg, "uAspect"),
+    offsetX: gl.getUniformLocation(meshProg, "uOffsetX"),
+    scale: gl.getUniformLocation(meshProg, "uScale"),
+    rotX: gl.getUniformLocation(meshProg, "uRotX"),
+    rotY: gl.getUniformLocation(meshProg, "uRotY"),
+    bass: gl.getUniformLocation(meshProg, "uBass"),
+    mid: gl.getUniformLocation(meshProg, "uMid"),
+    high: gl.getUniformLocation(meshProg, "uHigh"),
+    shock: gl.getUniformLocation(meshProg, "uShock"),
+    primary: gl.getUniformLocation(meshProg, "uPrimary"),
+    secondary: gl.getUniformLocation(meshProg, "uSecondary"),
+    energy: gl.getUniformLocation(meshProg, "uEnergy"),
+  };
+  const uCloud = {
+    time: gl.getUniformLocation(cloudProg, "uTime"),
+    aspect: gl.getUniformLocation(cloudProg, "uAspect"),
+    dpr: gl.getUniformLocation(cloudProg, "uDpr"),
+    offsetX: gl.getUniformLocation(cloudProg, "uOffsetX"),
+    scale: gl.getUniformLocation(cloudProg, "uScale"),
+    rotX: gl.getUniformLocation(cloudProg, "uRotX"),
+    rotY: gl.getUniformLocation(cloudProg, "uRotY"),
+    bass: gl.getUniformLocation(cloudProg, "uBass"),
+    mid: gl.getUniformLocation(cloudProg, "uMid"),
+    high: gl.getUniformLocation(cloudProg, "uHigh"),
+    shock: gl.getUniformLocation(cloudProg, "uShock"),
+    primary: gl.getUniformLocation(cloudProg, "uPrimary"),
+    secondary: gl.getUniformLocation(cloudProg, "uSecondary"),
+    shockTone: gl.getUniformLocation(cloudProg, "uShockTone"),
+    energy: gl.getUniformLocation(cloudProg, "uEnergy"),
+  };
+  const uDust = {
+    time: gl.getUniformLocation(dustProg, "uTime"),
+    aspect: gl.getUniformLocation(dustProg, "uAspect"),
+    dpr: gl.getUniformLocation(dustProg, "uDpr"),
+    offsetX: gl.getUniformLocation(dustProg, "uOffsetX"),
+    rotX: gl.getUniformLocation(dustProg, "uRotX"),
+    rotY: gl.getUniformLocation(dustProg, "uRotY"),
+    mode: gl.getUniformLocation(dustProg, "uMode"),
+    opacity: gl.getUniformLocation(dustProg, "uOpacity"),
+    scale: gl.getUniformLocation(dustProg, "uScale"),
+    color: gl.getUniformLocation(dustProg, "uColor"),
+  };
+
+  let sBass = 0, sMid = 0, sHigh = 0, sEnergy = 0;
+  let speakMix = 0, activeMix = 0, agentMix = 0, offsetX = 0;
+
+  const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+  return function render(nowMs) {
+    const dpr = 3;
+    const w = Math.max(1, Math.round(window.innerWidth * dpr));
+    const h = Math.max(1, Math.round(window.innerHeight * dpr));
+    if (spaceCanvas.width !== w || spaceCanvas.height !== h) {
+      spaceCanvas.width = w;
+      spaceCanvas.height = h;
+    }
+    gl.viewport(0, 0, w, h);
+
+    const t = nowMs * 0.001;
+    const aspect = w / h;
+
+    const isSpeaking = voiceMode === 'speaking';
+    const src = {bass:energy,mid:energy*0.8,high:energy*0.5,energy};
+    const atk = (cur, tgt) => cur + (tgt - cur) * (tgt > cur ? 0.18 : 0.065);
+    sBass = atk(sBass, src.bass);
+    sMid = atk(sMid, src.mid);
+    sHigh = atk(sHigh, src.high);
+    sEnergy = atk(sEnergy, src.energy);
+
+    speakMix += ((isSpeaking ? 1 : 0) - speakMix) * 0.06;
+    activeMix += ((voiceActive ? 1 : 0) - activeMix) * 0.06;
+    agentMix += ((runningTaskCount > 0 ? 1 : 0) - agentMix) * 0.05;
+    smoothPointerX += (pointerX - smoothPointerX) * 0.045;
+    smoothPointerY += (pointerY - smoothPointerY) * 0.045;
+
+    const targetOffsetX = 0;
+    offsetX += (targetOffsetX - offsetX) * 0.085;
+    shockProgress = Math.min(1.0, shockProgress + 0.022);
+
+    // Tasteful photographic palette: Platinum Silver (standby) -> Luminous Pearl-Ice (listening) -> Warm Champagne-Ivory (speaking)
+    const standbyP = [0.84, 0.85, 0.90];
+    const standbyS = [0.46, 0.49, 0.58];
+    const listenP = [0.92, 0.95, 1.00];
+    const listenS = [0.55, 0.68, 0.82];
+    const speakP = [0.98, 0.93, 0.83];
+    const speakS = [0.82, 0.66, 0.44];
+
+    const baseP = mix3(standbyP, listenP, activeMix);
+    const baseS = mix3(standbyS, listenS, activeMix);
+    const primary = mix3(baseP, speakP, speakMix);
+    const secondary = mix3(baseS, speakS, speakMix);
+
+    const scale = 1.37;
+    const rotY = t * (0.16 + agentMix * 0.15) + smoothPointerX * 0.32;
+    const rotX = 0.24 + Math.sin(t * 0.17) * 0.1 + smoothPointerY * 0.22;
+
+    // 1. Volumetric backdrop
+    gl.disable(gl.BLEND);
+    gl.useProgram(bgProg);
+    gl.bindVertexArray(bgVao.vao);
+    gl.uniform2f(uBg.res, w, h);
+    gl.uniform1f(uBg.offsetX, offsetX);
+    gl.uniform1f(uBg.energy, sEnergy);
+    gl.uniform3fv(uBg.primary, primary);
+    gl.uniform3fv(uBg.secondary, secondary);
+    gl.drawArrays(gl.TRIANGLES, 0, bgVao.count);
+
+    // Enable additive luminous blending for floating optical particles & silk filaments
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+
+    // 2. Deep-space ambient dust motes
+    gl.useProgram(dustProg);
+    gl.bindVertexArray(dustVao.vao);
+    gl.uniform1f(uDust.time, t);
+    gl.uniform1f(uDust.aspect, aspect);
+    gl.uniform1f(uDust.dpr, dpr * 0.24);
+    gl.uniform1f(uDust.offsetX, offsetX);
+    gl.uniform1f(uDust.rotX, smoothPointerY * 0.5);
+    gl.uniform1f(uDust.rotY, smoothPointerX * 0.5);
+    gl.uniform1f(uDust.mode, 0.0);
+    gl.uniform1f(uDust.opacity, 1.0);
+    gl.uniform1f(uDust.scale, 1.0);
+    gl.uniform3fv(uDust.color, primary);
+    gl.drawArrays(gl.POINTS, 0, dustVao.count);
+
+    // 3. Woven 3D geodesic silk mesh
+    gl.useProgram(meshProg);
+    gl.bindVertexArray(meshVao.vao);
+    gl.uniform1f(uMesh.time, t);
+    gl.uniform1f(uMesh.aspect, aspect);
+    gl.uniform1f(uMesh.offsetX, offsetX);
+    gl.uniform1f(uMesh.scale, scale);
+    gl.uniform1f(uMesh.rotX, rotX);
+    gl.uniform1f(uMesh.rotY, rotY);
+    gl.uniform1f(uMesh.bass, sBass);
+    gl.uniform1f(uMesh.mid, sMid);
+    gl.uniform1f(uMesh.high, sHigh);
+    gl.uniform1f(uMesh.shock, shockProgress);
+    gl.uniform3fv(uMesh.primary, primary);
+    gl.uniform3fv(uMesh.secondary, secondary);
+    gl.uniform1f(uMesh.energy, sEnergy);
+    gl.drawArrays(gl.LINES, 0, meshVao.count);
+
+    // 4. 5,200-particle Fibonacci cymatic sphere
+    gl.useProgram(cloudProg);
+    gl.bindVertexArray(cloudVao.vao);
+    gl.uniform1f(uCloud.time, t);
+    gl.uniform1f(uCloud.aspect, aspect);
+    gl.uniform1f(uCloud.dpr, dpr);
+    gl.uniform1f(uCloud.offsetX, offsetX);
+    gl.uniform1f(uCloud.scale, scale);
+    gl.uniform1f(uCloud.rotX, rotX);
+    gl.uniform1f(uCloud.rotY, rotY);
+    gl.uniform1f(uCloud.bass, sBass);
+    gl.uniform1f(uCloud.mid, sMid);
+    gl.uniform1f(uCloud.high, sHigh);
+    gl.uniform1f(uCloud.shock, shockProgress);
+    gl.uniform3fv(uCloud.primary, primary);
+    gl.uniform3fv(uCloud.secondary, secondary);
+    gl.uniform3fv(uCloud.shockTone, shockTone);
+    gl.uniform1f(uCloud.energy, sEnergy);
+    gl.drawArrays(gl.POINTS, 0, cloudVao.count);
+
+    // 5. Dual tilted 3D gyroscopic orbital rings when background agents run
+    if (agentMix > 0.015) {
+      gl.useProgram(dustProg);
+      gl.uniform1f(uDust.time, t);
+      gl.uniform1f(uDust.aspect, aspect);
+      gl.uniform1f(uDust.dpr, dpr * 0.24);
+      gl.uniform1f(uDust.offsetX, offsetX);
+      gl.uniform1f(uDust.rotX, rotX);
+      gl.uniform1f(uDust.rotY, rotY);
+      gl.uniform1f(uDust.mode, 1.0);
+      gl.uniform1f(uDust.opacity, agentMix);
+      gl.uniform1f(uDust.scale, scale);
+      gl.uniform3fv(uDust.color, [0.95, 0.87, 0.72]);
+      gl.bindVertexArray(ring1Vao.vao);
+      gl.drawArrays(gl.POINTS, 0, ring1Vao.count);
+
+      gl.uniform1f(uDust.rotY, -rotY * 0.8);
+      gl.uniform1f(uDust.opacity, agentMix * 0.65);
+      gl.bindVertexArray(ring2Vao.vao);
+      gl.drawArrays(gl.POINTS, 0, ring2Vao.count);
+    }
+
+    gl.bindVertexArray(null);
+  };
+}
+
+const render = initWebGL2Scene();
+let reduced = false, last = 0;
+function update(mode, level, reduce) {
+    if (voiceMode !== mode) shockProgress = 0;
+    voiceMode = mode;
+    voiceActive = mode !== 'off';
+    runningTaskCount = mode === 'thinking' || mode === 'working' || mode === 'connecting' ? 1 : 0;
+    energy = level;
+    reduced = reduce;
+    if (reduce && render) render(0);
+}
+function frame(now) {
+    if (!reduced && now - last > (voiceActive ? 32 : 100)) {
+        render(now);
+        last = now;
+    }
+    requestAnimationFrame(frame);
+}
+if (render) requestAnimationFrame(frame);
+</script>
