@@ -154,10 +154,11 @@ extension Checks {
         let previous = state.operation
         state.timeout(previous, seconds: 0)
         try await until { state.recording && state.operation != previous }
+        // Isolate the stream lifetime boundary from the shortened silence detector above.
+        state.pauseDelay = .seconds(5)
         let nearBoundary = state.operation
         speech.emit?(.partial("Tell me about music"))
-        state.timeout(nearBoundary, seconds: 0)
-        try await Task.sleep(for: .milliseconds(25))
+        await state.timeout(nearBoundary, seconds: 0).value
         try check(state.operation == nearBoundary && state.recording)
         speech.emit?(.final("Tell me about music"))
         try await until { state.recording && state.status.contains("piano") }

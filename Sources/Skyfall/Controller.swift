@@ -609,9 +609,10 @@ final class Controller: ObservableObject {
         }
     }
 
-    func timeout(_ id: UUID, seconds: Int, deferActive: Bool = true) {
+    @discardableResult
+    func timeout(_ id: UUID, seconds: Int, deferActive: Bool = true) -> Task<Void, Never> {
         timer?.cancel()
-        timer = Task { [weak self] in
+        let scheduled = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled, let self, self.operation == id else { return }
             if self.micOn && self.recording {
@@ -632,6 +633,8 @@ final class Controller: ObservableObject {
                 self.fail(Failure("Timed out. Try again."))
             }
         }
+        timer = scheduled
+        return scheduled
     }
 
     var front: () -> Target? = { Target.front }
