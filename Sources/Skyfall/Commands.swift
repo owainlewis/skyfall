@@ -84,7 +84,8 @@ enum Commands {
     static func parse(_ input: String) throws -> Action? {
         guard safe(input) else { throw Failure("Use one line of plain text, up to 500 bytes.") }
         var text = input.trimmingCharacters(in: .whitespaces)
-        for prefix in ["can you ", "could you ", "please "] where text.lowercased().hasPrefix(prefix) {
+        for prefix in ["can you ", "could you ", "would you ", "please "]
+        where text.lowercased().hasPrefix(prefix) {
             text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
         }
         if text.lowercased().hasPrefix("type ") {
@@ -102,13 +103,24 @@ enum Commands {
         {
             return .key(.newTab)
         }
+        for prefix in ["switch to ", "go to ", "select ", "focus ", "activate ", "bring up "]
+        where words.hasPrefix(prefix) {
+            switch words.dropFirst(prefix.count) {
+            case "the next tab", "next tab": return .key(.nextTab)
+            case "the previous tab", "previous tab": return .key(.previousTab)
+            default: break
+            }
+        }
         if words.hasPrefix("switch to tab ") {
             return .switchTab(String(words.dropFirst(14)))
         }
-        if words.hasPrefix("scroll ") {
-            let direction = String(words.dropFirst(7))
-            if ["up", "down", "up the page", "down the page"].contains(direction) {
-                return .scroll(up: direction.hasPrefix("up"))
+        if words.hasPrefix("scroll ") || words.hasPrefix("move ") {
+            let request = words.replacingOccurrences(
+                of: #"(?: a little| a bit)$"#, with: "", options: .regularExpression)
+            switch request {
+            case "scroll up", "scroll up the page", "move up the page": return .scroll(up: true)
+            case "scroll down", "scroll down the page", "move down the page": return .scroll(up: false)
+            default: break
             }
         }
         if words == "close this tab" || words == "close the tab" { return .key(.closeTab) }

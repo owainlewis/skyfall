@@ -27,6 +27,23 @@ A shortcut in [Controller.swift](Sources/Skyfall/Controller.swift) runs before n
 
 [BriefSettings.swift](Sources/Skyfall/BriefSettings.swift) stores the folder path in defaults and service credentials in device-local Keychain items. Service text is displayed as data. The controller discards stale and cancelled results. No briefing history is saved by Skyfall.
 
+## What counts as success
+
+The [Freefall guide](https://freefall.site/modes/) describes several ways to control a desktop. Its [instant command path](https://github.com/walidboulanouar/freefall/blob/8fc22dd0255aebf05d1aa777dd2920ebdcdd472a/src/freefall/server/session.py#L1337-L1376) shares checks and acknowledgements with model commands. Its [planner](https://github.com/walidboulanouar/freefall/blob/8fc22dd0255aebf05d1aa777dd2920ebdcdd472a/src/freefall/brain/loop.py#L2464-L2505) can decline a completion claim after an ineffective action. These are separate checks. A valid request can still fail in the target app.
+
+Skyfall keeps execution in Swift. Realtime proposes actions, Terra handles approved observations, and the briefing reads services directly. Each path has different evidence of success.
+
+| Request | Evidence available to Skyfall | Remaining uncertainty |
+| --- | --- | --- |
+| Open an app | Launch Services returns a process and Skyfall checks it came forward | Its document may still be loading |
+| Type into Chrome | The same field contains the expected edit after each character | A partial prefix can remain if focus changes |
+| Scroll, send a shortcut or enter Calculator keys | Input was posted to the target process | The page, tab or display may be unchanged |
+| Click an approved target | Window, pixels, focus and hit target matched before posting | A follow-up frame can show a change without proving the task finished |
+| Run the briefing | Each service returns structured data or a separate error | Missing service data remains unknown |
+| Paired Chrome | A matching Codex request and tab receipt | The desktop operator checks the page, and Skyfall cannot independently verify that receipt |
+
+Checking target identity before delivery prevents stale input. Checking the visible effect afterwards is separate. When evidence is missing, preserve uncertainty and avoid automatic retries. Do not add background screen capture to local commands to infer success.
+
 ## Paired desktop Computer Use
 
 A standalone Codex app-server advertised the bundled Computer Use tool on our test Mac, but invoking it failed because the browser access host was unavailable. The desktop chat could access Chrome through its extension. We keep the Terra planner isolated. Its process never gets browser or execution tools.
@@ -50,14 +67,19 @@ Recognition is fallible. A separate synthetic “type hello world” sample was 
 ```mermaid
 flowchart TD
     Mic[Microphone] -->|Start voice| Voice[OpenAI Realtime session]
-    Voice -->|Spoken answers| Playback[Mac audio output]
-    Voice -->|One completed tool call| Gate[Validate proposal and target]
+    Voice -->|Committed final transcript| Trigger{Morning briefing?}
+    Trigger -->|Yes| Brief[Read operations rules and selected services]
+    Brief -->|Results stay local| Panel
+    Trigger -->|No| Response[Request Realtime response]
+    Response -->|Spoken answers| Playback[Mac audio output]
+    Response -->|One completed tool call| Gate[Validate proposal and target]
     Gate -->|Matches final local command| Router
     Gate -->|Needs review| Confirm
     Gate -->|Visual task| Share
     Execute -->|Realtime tool result| Voice
     Mic -->|On-device dictation| Speech[Apple speech on this Mac]
     Speech -->|Final transcript after a pause| Router
+    Router -->|Briefing phrase| Brief
     Text[Typed command] --> Router[Controller and Swift parser]
     Router -->|Supported command| Local[Native action]
     Local -->|Confirm Enter or tab closure| Execute[Mac executor]
@@ -85,7 +107,7 @@ Declining either prompt ends the request. Stop, timeout, failed checks and unexp
 
 The local microphone test uses the same capture and conversion as the live session, with no WebSocket. It stops after ten seconds. A decaying peak limits the boost for quiet inputs to eight times their original amplitude. The panel shows the processed level and input name. Four seconds without buffers stops the session with an error. A silent buffer still counts as an active input. Changing inputs stops the session and only changes Skyfall’s saved device ID.
 
-Server voice activity detection commits after 700 ms of silence. Outside local and paired routes, Skyfall creates one response per committed item and checks a per-response token. New speech interrupts playback and truncates unplayed audio in the session. Only a completed response may propose a single `mac_action`. The controller compares that proposal with the separate input transcript before allowing an exact native command. Routine local navigation can also run directly. Other actions use the same reviews as the Terra path. Visual requests share a window only after permission. Tool results return to the voice model with further actions disabled for that reply. Skyfall displays up to 30 transcript entries in memory. Provider retention is separate.
+Server voice activity detection commits after 700 ms of silence. Outside local and paired routes, Skyfall creates one response per committed item and checks a per-response token. New speech interrupts playback and truncates unplayed audio in the session. Only a completed response may propose a single `mac_action`. The first final transcript of the active turn is fixed before requesting a response. Late transcripts, repeated starts and changes to the visible history cannot authorize an action. Typed turns bind the original submitted text. Navigation must match the complete command including direction, or the controller declines it. A named tab needs an explicit request for that title and a unique match in the browser. Other actions use the same reviews as the Terra path. Visual requests share a window only after permission. Tool results return to the voice model with further actions disabled for that reply. Skyfall displays up to 30 transcript entries in memory. Provider retention is separate.
 
 [VoiceOrb.swift](Sources/Skyfall/VoiceOrb.swift) hosts an offline copy of the particle and mesh renderer from agent-realtime-chat. The nonpersistent WebKit view receives the phase, a numeric volume level and reduced-motion preference. Its content security policy blocks external resources. The native SwiftUI panel handles all input.
 
@@ -115,7 +137,7 @@ Realtime can skip review for an explicit literal insertion when the same field r
 
 ## Conversation and intent
 
-[Conversation.swift](Sources/Skyfall/Conversation.swift) holds up to four text turns scoped to one app process for two minutes. Mute clears them. Answers can be spoken with AVSpeechSynthesizer, interrupted by Stop or the next request. Known local commands bypass inference. A missing app name can be reinterpreted, while denied native input never falls through to a model request.
+[Conversation.swift](Sources/Skyfall/Conversation.swift) holds up to four text turns scoped to one app process for two minutes. Mute clears them. Answers can be spoken with AVSpeechSynthesizer, interrupted by Stop or the next request. In dictation and local text mode, known local commands bypass inference. In Realtime, ordinary requests still need a model response. The local briefing trigger is handled separately. A missing app name can be reinterpreted, while denied native input never falls through to a model request.
 
 An unfamiliar typed command offers explicit text or visual sharing. Voice sessions with Terra off explain unmatched speech and continue listening. With chat enabled, the controller sends a JSON envelope with the request, app name and relevant prior turns. Each model call uses a fresh Codex thread. The text schema permits an answer, a request to observe, or an approved application, website, search, calendar draft or limited navigation action. It forbids clicks and typing. The visual schema below has separate capabilities. Model approvals are single use. Text history can include answers about a window or searches, so treat follow-up context as potentially sensitive.
 

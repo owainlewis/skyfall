@@ -93,8 +93,73 @@ extension Checks {
         try check(sent.last == .scroll(up: false) && !controller.busy)
         try turn("negative", "Don't scroll down.")
         try finish("negative")
-        try await Task.sleep(for: .milliseconds(30))
+        try await until { w.phase != .working }
         try check(sent.count == 2)
+        let final = "conversation.item.input_audio_transcription.completed"
+        try turn("duplicate", "Don't scroll down.")
+        try event(final, ["item_id": "duplicate", "transcript": "Scroll down."])
+        try finish("duplicate")
+        try await until { w.phase != .working }
+        try check(sent.count == 2 && controller.status == "No action taken.")
+        try check(w.lines.first { $0.id == "duplicate" }?.text == "Don't scroll down.")
+        controller.isBrowser = { _ in true }
+        controller.currentWindow = { Window(target: $0, number: 1, bounds: .zero) }
+        controller.focused = { _ in AXUIElementCreateApplication(getpid()) }
+        for (i, command) in [
+            "scroll down", "scroll up", "new tab", "next tab", "previous tab", "zoom in", "zoom out",
+            "reset zoom",
+        ].enumerated() {
+            let id = "question-\(i)"
+            try turn(id, "What time is it?")
+            try finish(id, args: #"{"action":"navigate","command":"\#(command)"}"#)
+            try await until { w.phase != .working || controller.busy }
+            try check(sent.count == 2 && !controller.busy)
+        }
+        try turn("reverse", "Would you move down the page a little?")
+        try finish("reverse", args: #"{"action":"navigate","command":"scroll up"}"#)
+        try await until { w.phase != .working || controller.busy }
+        try check(sent.count == 2 && !controller.busy)
+        try turn("mention", "How do I switch to the News tab?")
+        try finish("mention", args: #"{"action":"select_tab","title":"News"}"#)
+        try await until { w.phase != .working || controller.busy }
+        try check(sent.count == 2 && !controller.busy)
+        // A turn interrupted before commit cannot come back with new words.
+        let started = "input_audio_buffer.speech_started"
+        let commit = "input_audio_buffer.committed"
+        try event(started, ["item_id": "retired"])
+        try event(final, ["item_id": "retired", "transcript": "Don't scroll down."])
+        try event(started, ["item_id": "current"])
+        try event(started, ["item_id": "retired"])
+        try event(final, ["item_id": "retired", "transcript": "Scroll down."])
+        try event(commit, ["item_id": "retired"])
+        try check(w.expected == nil)
+        try event(final, ["item_id": "current", "transcript": "Don't scroll down."])
+        try event(final, ["item_id": "current", "transcript": "Scroll down."])
+        try event("conversation.item.input_audio_transcription.failed", ["item_id": "current"])
+        try event(commit, ["item_id": "current"])
+        try check(w.expected != nil)
+        try event(
+            "response.created",
+            ["response": ["id": "current", "metadata": ["turn": w.expected ?? ""]] as JSON])
+        try finish("current")
+        try await until { w.phase != .working }
+        try check(sent.count == 2 && controller.status == "No action taken.")
+        try turn("direction", "Switch to the next tab.")
+        try finish("direction", args: #"{"action":"select_tab","title":"next"}"#)
+        try await until { w.phase != .working || controller.busy }
+        try check(sent.count == 2 && !controller.busy)
+        try check(try Commands.parse("Go to the previous tab") == .key(.previousTab))
+        try turn("next", "Switch to the next tab.")
+        try finish("next", args: #"{"action":"navigate","command":"next tab"}"#)
+        try await until { w.phase != .working || controller.busy }
+        try check(sent.count == 3 && sent.last == .key(.nextTab))
+        sent.removeLast()
+        try turn("named", "Switch to the News tab.")
+        try finish("named", args: #"{"action":"select_tab","title":"News"}"#)
+        try await until { w.phase != .working || controller.busy }
+        try check(sent.count == 3 && sent.last == .switchTab("News"))
+        sent.removeLast()
+        controller.isBrowser = { _ in false }
         controller.isCalculator = { _ in true }
         try turn("calc", "Type one plus one.")
         try finish("calc", args: #"{"action":"type","text":"1 + 1"}"#)

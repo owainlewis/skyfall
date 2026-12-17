@@ -1,6 +1,18 @@
 import AppKit
 
 enum BrowserTabs {
+    // Require the requested title, including every word, in an explicit tab request.
+    static func requested(_ title: String, in words: String) -> Bool {
+        if let command = try? Commands.parse(words) {
+            guard case .switchTab(let requested) = command else { return false }
+            return requested.caseInsensitiveCompare(title) == .orderedSame
+        }
+        let literal = NSRegularExpression.escapedPattern(for: title)
+        let pattern =
+            #"^(?:(?:can|could|would) you )?(?:please )?(?:switch to|select|focus|activate|go to|bring up) (?:the )?(?:tab \#(literal)|\#(literal) tab)(?:,? please)?[.!?]?$"#
+        return words.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     static func index(_ title: String, in names: [String]) throws -> Int {
         guard Commands.safe(title, limit: 150) else { throw Failure("Name the tab to switch to.") }
         let matches = names.indices.filter { names[$0].localizedCaseInsensitiveContains(title) }

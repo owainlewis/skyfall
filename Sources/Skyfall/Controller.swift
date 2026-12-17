@@ -303,18 +303,8 @@ final class Controller: ObservableObject {
         switch fields["action"] {
         case "select_tab":
             guard fields.count == 2, let title = fields["title"], Commands.safe(title, limit: 150), heard,
-                transcript.contains(title.lowercased()), let target = voiceTarget, isBrowser(target)
+                BrowserTabs.requested(title, in: words), let target = voiceTarget, isBrowser(target)
             else { throw invalid }
-            guard
-                transcript.range(
-                    of: #"\b(switch|select|focus|activate|go to|bring)\b"#, options: .regularExpression)
-                    != nil
-            else { throw invalid }
-            if case .switchTab(let explicit) = try? Commands.parse(words),
-                explicit.caseInsensitiveCompare(title) != .orderedSame
-            {
-                throw invalid
-            }
             dispatch(.switchTab(title), command: words, browser: sessionBrowser)
             return
         case "observe":
@@ -344,10 +334,7 @@ final class Controller: ObservableObject {
         default:
             proposal = try Proposal.decodeText(raw, zone: zone)
             guard case .act(let proposed) = proposal else { throw invalid }
-            let direct =
-                (try? Commands.parse(words)).map { matches($0, proposed) }
-                ?? routine(proposed, transcript: transcript)
-            if heard && direct {
+            if heard, let native = try? Commands.parse(words), matches(native, proposed) {
                 if case .launch(let name) = proposed, let browser = installedBrowser(name) {
                     navigate(.open, original: words, browser: browser)
                 } else {
@@ -355,26 +342,15 @@ final class Controller: ObservableObject {
                 }
                 return
             }
+            // Navigation must match the whole request. A model suggestion and an
+            // active browser are insufficient evidence of intent or direction.
+            if fields["action"] == "navigate" {
+                throw Failure("Navigation didn’t match your request. No action taken.")
+            }
         }
         let offer = TextOffer(id: operation, prompt: prompt, target: voiceTarget)
         let screen = voiceWindow.map { Sharing(id: operation, prompt: prompt, window: $0, planner: planner) }
         try present(proposal, offer: offer, screenOption: screen)
-    }
-
-    // A model may resolve phrasing for routine actions. Keep arbitrary apps,
-    // destinations, submitted input and shared images behind review.
-    private func routine(_ action: Action, transcript: String) -> Bool {
-        switch action {
-        case .scroll: return true
-        case .browser(.open): return transcript.contains("browser")
-        case .key(.newTab), .key(.previousTab), .key(.nextTab), .key(.zoomIn), .key(.zoomOut),
-            .key(.resetZoom):
-            return voiceTarget.map(isBrowser) == true
-        case .launch(let name):
-            return (installedBrowser(name) != nil || name == "Calculator")
-                && transcript.contains(name.lowercased())
-        default: return false
-        }
     }
 
     private func matches(_ native: Action, _ proposed: Action) -> Bool {

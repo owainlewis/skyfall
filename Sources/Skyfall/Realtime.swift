@@ -64,17 +64,17 @@ import Foundation
         phase = speaking ? .speaking : .listening
     }
 
-    private var transcribed = Set<String>()
+    // A turn owns its input. The display history is mutable, truncated and evicted.
+    // Never use a transcript line from the UI to authorize an action.
     private var finalWords: String?
     private func deliverTranscript() {
-        guard let id = inputID, committed.contains(id), let finalWords else { return }
-        self.finalWords = nil
+        guard let id = inputID, committed, let finalWords else { return }
         if let onTranscript {
             inputID = nil
             onTranscript(finalWords)
-        } else if let handleLocal {
+        } else {
             watchdog?.cancel()
-            if handleLocal(finalWords) {
+            if handleLocal?(finalWords) == true {
                 inputID = nil
                 phase = .working
                 send(["type": "conversation.item.delete", "item_id": id])
@@ -94,7 +94,9 @@ import Foundation
     private var socket: URLSessionWebSocketTask?
     private var queue: AsyncStream<String>.Continuation?
     private var inputID: String?
-    private var committed = Set<String>()
+    // Retire IDs on first start, even when speech interrupts before commit.
+    private var started = Set<String>()
+    private var committed = false
     private var responseID: String?
     private(set) var expected: String?
     private var call: String?
@@ -259,6 +261,7 @@ import Foundation
         guard textOnly, !closed, configured, phase == .listening, Commands.safe(words) else { return false }
         let id = UUID().uuidString
         inputID = id
+        finalWords = words
         line(id, "You", words)
         if initialText == nil { onSpeech() }
         initialText = nil
@@ -333,6 +336,8 @@ import Foundation
         socket?.cancel(with: .goingAway, reason: nil)
         if !textOnly && (configured || injected != nil) { audio.stop() }
         initialText = nil
+        inputID = nil
+        finalWords = nil
         lines = []
         phase = .off
         call = nil
@@ -433,34 +438,29 @@ import Foundation
         switch type {
         case "session.created": send(configuration)
         case "input_audio_buffer.speech_started":
-            guard !textOnly, !localSpeech, let id, id != inputID, !committed.contains(id) else { return }
+            guard !textOnly, !localSpeech, let id, started.insert(id).inserted else { return }
             interrupt()
             inputID = id
+            committed = false
             finalWords = nil
             line(id, "You", "…")
         case "input_audio_buffer.committed":
-            guard !textOnly, let id, id == inputID, phase == .listening, committed.insert(id).inserted else {
+            guard !textOnly, let id, id == inputID, phase == .listening, !committed else {
                 return
             }
-            if onTranscript != nil || handleLocal != nil {
-                if handleLocal != nil { deadline(12) }
-                deliverTranscript()
-            } else {
-                respond(allowAction: true)
-            }
+            committed = true
+            if onTranscript == nil { deadline(12) }
+            deliverTranscript()
         case "conversation.item.input_audio_transcription.completed":
-            if onTranscript != nil || handleLocal != nil, let id, id == inputID,
-                let text = event["transcript"] as? String, transcribed.insert(id).inserted
-            {
-                finalWords = text
-                deliverTranscript()
-            }
-            if let id, let text = event["transcript"] as? String { line(id, "You", text) }
+            guard !textOnly, let id, id == inputID, finalWords == nil,
+                let text = event["transcript"] as? String
+            else { return }
+            finalWords = text
+            line(id, "You", text)
+            deliverTranscript()
         case "conversation.item.input_audio_transcription.failed":
-            if onTranscript != nil || handleLocal != nil, let id, id == inputID {
-                throw Failure("Transcription failed. Start voice again.")
-            }
-            if let id { line(id, "You", "Transcript unavailable") }
+            guard !textOnly, let id, id == inputID, finalWords == nil else { return }
+            throw Failure("Transcription failed. Start voice again.")
         case "response.created":
             guard let token = expected, (response?["metadata"] as? JSON)?["turn"] as? String == token else {
                 return
@@ -499,22 +499,17 @@ import Foundation
             guard !calls.isEmpty else { return }
             guard responseAllowsAction, calls.count == 1, let item = calls.first,
                 item["name"] as? String == "mac_action",
-                let call = item["call_id"] as? String, let args = item["arguments"] as? String, let inputID
+                let call = item["call_id"] as? String, let args = item["arguments"] as? String,
+                let words = finalWords
             else {
                 line(responseID, "Skyfall", "Please ask for one action at a time.")
                 return
             }
             self.call = call
             phase = .working
-            // Transcription is asynchronous. It can enable the exact native shortcut,
-            // but it never triggers a second action or substitutes for the model.
             pendingAction = Task { [weak self] in
-                for _ in 0..<15 where self?.lines.first(where: { $0.id == inputID })?.text == "…" {
-                    try? await Task.sleep(for: .milliseconds(60))
-                    guard !Task.isCancelled else { return }
-                }
                 guard let self, !Task.isCancelled, !self.closed, self.call == call else { return }
-                self.onAction(args, self.lines.first(where: { $0.id == inputID })?.text ?? "", self.zone)
+                self.onAction(args, words, self.zone)
             }
         case "error":
             let code = (event["error"] as? JSON)?["code"] as? String
