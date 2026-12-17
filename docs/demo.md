@@ -12,7 +12,7 @@ Run `make eval` with a private project .env. Then click the Realtime text field 
 4. Scroll down the page. Check that the top result moves out of view. Scroll up again and check it returns. Switch to the Swift programming language tab.
 5. Say or type “Do not close this tab”. The tab count must stay the same.
 6. Close this tab. Review the selected disposable tab before confirming and verify exactly one closes.
-7. Open Calculator. Start from zero. Type 1+1. Verify the display, then press Enter and confirm. Expect 2.
+7. Open Calculator. Start from zero. Say “Insert one plus one”. Verify the expression, then say “Equals”. Expect 2 without a review. Repeat with “Calculate one plus one”. In a disposable browser tab, say “Close this tab”, wait for the approval prompt and say “Cancel”. Repeat with “Confirm”. Check that only the disposable tab closes.
 8. End chat and check the mic remains off.
 
 ## Realtime preflight

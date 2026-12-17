@@ -319,7 +319,7 @@ struct Widget: View {
                 && (!state.busy || state.recording)
             {
                 HStack {
-                    Text("Accessibility is for Mac control. Briefings work without it.").font(.caption)
+                    Text("Mac control blocked. Allow this copy of Skyfall in Accessibility.").font(.caption)
                     Spacer()
                     Button("Open Settings") {
                         state.stop()
@@ -345,6 +345,13 @@ struct Widget: View {
                 Text("Turn on Terra AI for natural language. Sends text and context to OpenAI.").font(
                     .caption
                 ).foregroundStyle(.secondary)
+            }
+            if let pending = state.voiceReview {
+                Label(
+                    state.reviewListening ? pending.kind.hint : "Wait for the spoken prompt…",
+                    systemImage: state.reviewListening ? "mic.fill" : "speaker.wave.2.fill"
+                )
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if let submission = state.submission {
                 Button(

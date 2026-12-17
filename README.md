@@ -63,7 +63,7 @@ Type **Open Google Chrome** into **Message GPT Realtime** and press Return. The 
 
 To test Chrome field input, send **Go to google.com**, wait for the empty Search box to have focus, then send **Type swift programming in the Google search bar**. Check that the words appear without submitting. Skyfall checks the field value locally. If the field is already populated, the origin or label is unclear, or the wording differs, expect review. For search results in one turn, use **Search Google for swift programming**. Chrome scrolling uses Page Down and Page Up. A page can intercept those keys, so check for visible movement. If a text field or suggestions are focused, click the page first.
 
-For Calculator, send **Open Calculator**, then **Type 1+1**, then **Press Enter** and confirm. Calculator accepts short numeric expressions via the keypad. No arbitrary keyboard sequences or clipboard contents are sent. **End chat** drops the conversation. **Quit** closes the app.
+For Calculator, send **Open Calculator**, then **Insert 1+1**, then **Equals**. Or try **Calculate one plus one** in a single turn. With Apple Calculator in front, Skyfall sends short numeric expressions via the keypad, presses Calculator’s own Equals button when requested and reads the display before reporting the result. This requires Accessibility and the basic English keypad. Start at zero or a previous result. Clear unfinished input before starting another expression. No arbitrary keyboard sequences or clipboard contents are sent. **End chat** drops the conversation. **Quit** closes the app.
 
 Use the **…** menu to switch to on-device dictation. With no key, the on-device controls appear automatically.
 
@@ -142,6 +142,20 @@ This builds and verifies `.build/Skyfall.app`, closes outdated Skyfall processes
 
 Use one command per line, up to 500 UTF-8 bytes. Text after `type` is literal. Website commands accept hostnames only. Paths, schemes, ports, literal IP addresses, shell commands and arbitrary files are unsupported. Key mappings and support for Accessibility text insertion vary by app. Keyboard zoom uses US key positions.
 
+## Hands-free approvals
+
+Realtime reads its approval prompts aloud. In Mac dictation, turn on spoken answers for audible prompts. Wait for **Listening for approval** before answering. Long requests show full details on screen.
+
+| When Skyfall asks | Say |
+| --- | --- |
+| Insert text, press Enter outside Calculator, close a tab, or open a proposed app, site or draft | **Confirm** |
+| Send the current window image to OpenAI Terra | **Share window** |
+| Perform the visual action on the preview | **Approve once** |
+| Perform the action and send the next window image, when offered | **Approve and continue** |
+| Dismiss any review | **Cancel** |
+
+Only a fresh, final reply can approve the pending action. Other wording cancels. **Stop** or **Mute** during review ends the voice session. Text-only sessions keep buttons and keyboard shortcuts. Skyfall cannot identify who is speaking. Use headphones in a private space and mute before playing other voices. macOS permission dialogs, Codex chat approvals and saving a Calendar draft remain outside Skyfall’s voice controls.
+
 ## Permissions
 
 Grant only the features you need in **System Settings → Privacy & Security**. Launching an installed app by name needs none of these permissions.
@@ -158,7 +172,7 @@ Chat keeps the last four requests and results in memory for the same app, includ
 
 This mode uses on-device transcription, signed-in Codex for reasoning and the Mac voice for replies. You don't need a separate API key for this setup. If an active speech stream drops, Skyfall retries up to three times. Repeat the interrupted command when **Listening** returns.
 
-Speech pauses during planning, approvals and spoken replies. Wait for **Listening** before speaking again. Keep playback muted when the mic is active. Nearby voices can be mistaken for commands. Do not dictate secrets.
+Dictation pauses during planning and spoken replies. During a review it listens only for a decision. Wait for **Listening** before speaking again. Keep playback muted when the mic is active. Nearby voices can be mistaken for commands. Do not dictate secrets.
 
 ### Try a calendar conversation
 
@@ -203,6 +217,8 @@ make test
 | `make terra` | Two synthetic image requests to signed-in Codex |
 | `make brief-voice` | Billable Realtime check with generated speech, sibling operations repo and simulated service data. No microphone. |
 | `make brief-linear` | Live read through signed-in Codex with Linear connected and an operations repo. No issue content printed. |
+| `make visual-voice` | Billable Realtime speech and Codex Terra with a generated image, two spoken approvals and a simulated click |
+| `make handsfree-voice` | Generated commands and approval replies through macOS 26 dictation and billable Realtime, with simulated targets and no mic |
 | `make eval` | Live, billable Realtime text scenarios with simulated Chrome and Calculator, no mic or desktop input |
 | `make realtime` | Billable OpenAI API check with the project .env, quiet generated speech at 44.1 kHz, silent Mac playback, simulated Calendar and a real Calculator launch |
 | `make rehearsal` | macOS 26, generated voice sequence with automatic pauses, simulated targets, signed-in Terra with synthetic prompts and image |

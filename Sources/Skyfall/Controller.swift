@@ -31,6 +31,7 @@ final class Controller: ObservableObject {
     var talkTitle: String { micOn ? "Mute" : "Unmute" }
     var micStatus: String {
         if !micOn { return "Mic off" }
+        if reviewListening { return "Listening for approval" }
         if preparing { return "Starting…" }
         if recording { return "Listening" }
         if listening { return "Transcribing…" }
@@ -97,6 +98,50 @@ final class Controller: ObservableObject {
         return true
     }
 
+    var calculator = CalculatorInput.Driver()
+    @Published private(set) var calculating = false
+
+    private func handleCalculator(_ words: String, fromVoice: Bool = false) -> Bool {
+        guard let target = front(), isCalculator(target), let command = CalculatorInput.parse(words) else {
+            return false
+        }
+        let original = fromVoice ? voiceWindow : try? currentWindow(target)
+        let valid = !fromVoice || (!voiceInvalidated && voiceTarget == target)
+        resetOperation()
+        let id = operation
+        brief = nil
+        input = ""
+        calculating = true
+        status = "Checking Calculator…"
+        pending = Task { [weak self] in
+            guard let self, self.operation == id else { return }
+            let message: String
+            do {
+                message = try await self.calculator.run(command, on: target) {
+                    valid && self.operation == id && self.front() == target && original != nil
+                        && (try? self.currentWindow(target)) == original
+                }
+            } catch { message = error.localizedDescription }
+            guard self.operation == id, !Task.isCancelled else { return }
+            self.live?.localResult(message)
+            await self.localReply(message, id: id)
+        }
+        return true
+    }
+
+    private func localReply(_ message: String, id: UUID) async {
+        status = message
+        if micOn && (live != nil || speakReplies) {
+            live?.reporting(true)
+            speak(message)
+            repeat {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard operation == id, !Task.isCancelled else { return }
+            } while voiceReply.speaking
+        }
+        if live == nil && micOn { startListening(outcome: message) } else { resetOperation() }
+    }
+
     func runBrief() {
         guard !briefing, desktop == nil, !briefSettings else { return }
         resetOperation()
@@ -114,21 +159,7 @@ final class Controller: ObservableObject {
             }
             guard self.operation == id, !Task.isCancelled else { return }
             self.brief = result
-            self.status = result.summary
-            if self.micOn && (self.live != nil || self.speakReplies) {
-                self.live?.reporting(true)
-                self.speak(result.summary)
-                repeat {
-                    try? await Task.sleep(for: .milliseconds(250))
-                    guard self.operation == id, !Task.isCancelled else { return }
-                } while self.voiceReply.speaking
-            }
-            // Private titles and results never enter the model's conversation.
-            if self.live == nil && self.micOn {
-                self.startListening(outcome: result.summary)
-            } else {
-                self.resetOperation()
-            }
+            await self.localReply(result.summary, id: id)
         }
     }
 
@@ -158,9 +189,30 @@ final class Controller: ObservableObject {
         status = "Muted"
     }
 
+    @Published private(set) var voiceReview: VoiceReview?
+    @Published var reviewListening = false
+    var replySpeaking: Bool { voiceReply.speaking }
+    private func askByVoice(_ kind: VoiceReview.Kind, _ message: String) {
+        guard micOn else { return }
+        endVoiceReview()
+        let review = VoiceReview(kind, operation: operation)
+        voiceReview = review
+        review.listen(self, prompt: message)
+    }
+    func cancelReview(_ message: String) { complete(message) }
+    func endVoiceReview() {
+        guard let old = voiceReview else { return }
+        voiceReview = nil
+        reviewListening = false
+        voiceReply.stop()
+        old.stop()
+        live?.endReview()
+    }
     private func resetOperation() {
-        if briefing {
+        endVoiceReview()
+        if briefing || calculating {
             live?.reporting(false)
+            calculating = false
             briefing = false
         }
         voiceReply.stop()
@@ -231,7 +283,7 @@ final class Controller: ObservableObject {
         let words = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Commands.safe(words), !busy else { return }
         if let live, !live.textOnly || live.phase != .listening { return }
-        if handleBrief(words) { return }
+        if handleBrief(words) || handleCalculator(words) { return }
         brief = nil
         if let live {
             if live.submitText(words) { input = "" }
@@ -266,7 +318,7 @@ final class Controller: ObservableObject {
         session.handleLocal = { [weak self, weak session] words in
             guard let self, let session, self.live === session else { return false }
             self.brief = nil
-            return self.handleBrief(words)
+            return self.handleBrief(words) || self.handleCalculator(words, fromVoice: true)
         }
         session.onAction = { [weak self, weak session] raw, words, zone in
             guard let self, let session, self.live === session else { return }
@@ -308,18 +360,22 @@ final class Controller: ObservableObject {
             dispatch(.switchTab(title), command: words, browser: sessionBrowser)
             return
         case "observe":
-            guard fields.count == 2, let instruction = fields["instruction"], Commands.safe(instruction)
+            guard heard, fields.count == 2, let instruction = fields["instruction"],
+                Commands.safe(instruction)
             else { throw invalid }
-            prompt = instruction
+            // Preserve the actual request across the model boundary. A generated
+            // paraphrase can help resolve references but cannot change intent.
+            if words != instruction {
+                let request = ["currentRequest": words, "referenceHint": instruction]
+                prompt = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+            }
             proposal = .observe
         case "type":
             guard fields.count == 2, let text = fields["text"], Commands.safe(text) else { throw invalid }
             if let target = voiceTarget, isCalculator(target) {
-                guard heard, CalculatorInput.matches(text, spoken: transcript) else {
-                    throw Failure("Say an arithmetic expression such as one plus one.")
-                }
-                dispatch(.type(text), command: words, browser: nil)
-                return
+                // Recognized arithmetic was already consumed locally. A model
+                // must never turn unmatched speech into Calculator key presses.
+                throw Failure("Try “Insert one plus one” or “Calculate one plus one”.")
             }
             if heard, let window = voiceWindow, let field = voiceField,
                 literal,
@@ -427,12 +483,22 @@ final class Controller: ObservableObject {
                         self.recording = true
                         self.timeout(id, seconds: 45)
                     case .sound:
-                        if self.recording { self.lastSound = .now }
+                        if self.recording {
+                            self.lastSound = .now
+                            // Short utterances can produce no partial until the analyzer finalizes.
+                            if self.pause == nil { self.finishOnQuiet(id) }
+                        }
                     case .partial(let words):
                         if self.recording { self.heard(words, id: id) }
                     case .final(let words):
                         self.submitSpeech(words)
-                    case .failed(let message): self.recoverSpeech(message)
+                    case .failed(let message):
+                        if self.pausePhrase == nil && !self.recording && self.lastSound != nil {
+                            self.startListening(
+                                browser: self.sessionBrowser, outcome: "No words recognized. Listening…")
+                        } else {
+                            self.recoverSpeech(message)
+                        }
                     }
                 }
             } catch { if self.operation == id { self.fail(error) } }
@@ -458,6 +524,20 @@ final class Controller: ObservableObject {
     }
 
     // A stable partial can request finalization. Only the final result can navigate.
+    private func finishOnQuiet(_ id: UUID) {
+        pause = Task { [weak self] in
+            while let last = self?.lastSound {
+                try? await Task.sleep(until: last.advanced(by: .milliseconds(1250)), clock: .continuous)
+                guard !Task.isCancelled, let self, self.operation == id, self.recording else { return }
+                guard last == self.lastSound else { continue }
+                self.recording = false
+                self.timeout(id, seconds: 6)
+                self.speech.finish()
+                return
+            }
+        }
+    }
+
     private func heard(_ words: String, id: UUID) {
         let message = "“" + String(words.prefix(160)) + "”"
         if status != message { status = message }
@@ -497,6 +577,10 @@ final class Controller: ObservableObject {
     }
 
     private func submitSpeech(_ words: String) {
+        if words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            startListening(browser: sessionBrowser)
+            return
+        }
         speechFailures = 0
         guard front() == speechTarget else {
             complete(Window.changed.message)
@@ -619,7 +703,7 @@ final class Controller: ObservableObject {
     func submit(browser: URL? = nil) {
         guard !input.isEmpty else { return }
         let command = input
-        if handleBrief(command) { return }
+        if handleBrief(command) || handleCalculator(command) { return }
         brief = nil
         resetOperation()
         input = ""
@@ -650,18 +734,12 @@ final class Controller: ObservableObject {
     private func dispatch(_ action: Action, command: String, browser: URL?) {
         let target = front()
         let id = operation
-        let arithmetic: Bool
-        if case .type(let text) = action, let target, isCalculator(target) {
-            arithmetic = CalculatorInput.keys(text) != nil
-        } else {
-            arithmetic = false
-        }
         do {
             if case .browser(let request) = action {
                 navigate(request, original: command, browser: browser)
                 return
             }
-            if micOn || live != nil, !arithmetic, case .type = action {
+            if micOn || live != nil, case .type = action {
                 guard let target else { throw Window.changed }
                 try confirm(action, target: target)
                 return
@@ -697,7 +775,7 @@ final class Controller: ObservableObject {
                 }
                 if case .type = action {
                     self.complete(
-                        arithmetic ? "Sent expression to Calculator." : "Inserted text.", browser: browser)
+                        "Inserted text.", browser: browser)
                     return
                 }
                 if case .launch(let name) = action {
@@ -744,6 +822,7 @@ final class Controller: ObservableObject {
 
     func enter(_ id: UUID) {
         guard let submission, submission.id == id, operation == id else { return }
+        endVoiceReview()
         self.submission = nil
         do { try deliver(pendingInput, boundTo: submission) } catch { fail(error) }
     }
@@ -785,7 +864,8 @@ final class Controller: ObservableObject {
         micOn || !conversation.isEmpty || busy || (speakReplies && status.hasPrefix("Terra · "))
     }
     var busy: Bool {
-        briefing || launchReview != nil || openingBrowser || textOffer != nil || browserReview != nil
+        briefing || calculating || launchReview != nil || openingBrowser || textOffer != nil
+            || browserReview != nil
             || planning
             || submission != nil || inserting
             || sharing != nil || review != nil || listening
@@ -883,6 +963,7 @@ final class Controller: ObservableObject {
             fail(Window.changed)
             return
         }
+        endVoiceReview()
         launchReview = nil
         if live != nil, let browser = installedBrowser(review.name) {
             navigate(.open, original: review.offer.prompt, browser: browser)
@@ -971,10 +1052,12 @@ final class Controller: ObservableObject {
             sharing = screenOption
             status = "Terra needs to see the current window. Review it before sharing."
             timeout(id, seconds: 60)
+            askByVoice(.share, "Share the \(screenOption.window.target.name) window once with OpenAI Terra?")
         case .act(.launch(let name)):
             launchReview = LaunchReview(offer: offer, name: name)
             status = source + "Open " + name + "?"
             timeout(id, seconds: 30)
+            askByVoice(.launch, status)
         case .act(.browser(let command)):
             if case .calendar(let draft) = command { try draft.validateTime() }
             browserReview = BrowserReview(
@@ -984,6 +1067,7 @@ final class Controller: ObservableObject {
                 status += ". Opening shares these details with Google. Save in Calendar to create."
             }
             timeout(id, seconds: 30)
+            askByVoice(.browser, status)
         case .act(let action):
             guard let target = offer.target else { throw Window.changed }
             try confirm(action, target: target)
@@ -1003,6 +1087,7 @@ final class Controller: ObservableObject {
             fail(Window.changed)
             return
         }
+        endVoiceReview()
         browserReview = nil
         navigate(review.command, original: review.offer.prompt, browser: sessionBrowser)
     }
@@ -1020,7 +1105,8 @@ final class Controller: ObservableObject {
             status = "Close the current tab in \(target.name)? The last tab may close the window."
         default: status = "Terra · \(action.description) in \(target.name)?"
         }
-        timeout(operation, seconds: 15)
+        timeout(operation, seconds: micOn ? 30 : 15)
+        askByVoice(.input, status)
     }
 
     var isBrowser: (Target) -> Bool = { target in
@@ -1042,6 +1128,7 @@ final class Controller: ObservableObject {
 
     func share(_ id: UUID) {
         guard let sharing, id == operation, sharing.id == id else { return }
+        endVoiceReview()
         self.sharing = nil
         textOffer = nil
         planning = true
@@ -1077,6 +1164,7 @@ final class Controller: ObservableObject {
                     review = Review(id: id, action: action, frame: frame, request: sharing)
                     status = "\(frame.window.target.name) · \(action.description)"
                     timeout(id, seconds: 30)
+                    askByVoice(.visual(review?.canContinue == true), status)
                 case .answer(let text):
                     answer(text, to: sharing.prompt, in: frame.window.target)
                 case .observe: throw Failure("Unexpected second capture request.")
@@ -1089,6 +1177,7 @@ final class Controller: ObservableObject {
 
     func approve(_ id: UUID, continuing: Bool = false) {
         guard let review, id == operation, review.id == id else { return }
+        endVoiceReview()
         self.review = nil
         planning = true
         status = "Verifying window…"

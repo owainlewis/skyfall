@@ -19,7 +19,7 @@ A single synthetic text classification with a fresh Codex CLI 0.177.4 process an
 
 ## Interaction
 
-With a configured OpenAI key the native panel offers an interruptible GPT Realtime session, a local WebGL voice orb and expandable transcript. A click starts cloud audio. Screen sharing and sensitive actions still require review. On-device dictation remains available.
+With a configured OpenAI key the native panel offers an interruptible GPT Realtime session, a local WebGL voice orb and expandable transcript. A click starts cloud audio. Screen sharing and sensitive actions still require review. Both voice modes speak the review and accept one explicit spoken decision. Calculator arithmetic runs locally and reports the observed display. On-device dictation remains available.
 
 An experimental Chrome panel pairs with an active Codex desktop chat for one session. The desktop chat owns Computer Use and checks one new Chrome tab. Skyfall passes typed requests or finalized Realtime transcriptions through a local channel. This session is separate from the tool-free Terra planner. See [the protocol and limits](../ARCHITECTURE.md#paired-desktop-computer-use).
 

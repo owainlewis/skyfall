@@ -237,13 +237,6 @@ enum Desktop {
             return
         }
         guard let target, target == Target.front else { throw Failure("The active app changed.") }
-        if case .type(let text) = action, approval == nil, CalculatorInput.accepts(target),
-            let keys = CalculatorInput.keys(text)
-        {
-            try CalculatorInput.send(keys, to: target)
-            completion(nil)
-            return
-        }
         if case .switchTab(let title) = action {
             try BrowserTabs.select(title, in: target)
             completion(nil)

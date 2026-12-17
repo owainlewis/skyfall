@@ -24,11 +24,27 @@ extension Checks {
         var visits = [URL]()
         var scrolls = 0
         var display = ""
+        var actions = [Action]()
+        var resultOf: String?
+        sky.calculator.read = { _ in .init(input: display.isEmpty ? "0" : display, previous: resultOf) }
+        sky.calculator.type = { codes, target in
+            guard target == calculator, codes == CalculatorInput.keys("1+1") else {
+                throw Failure("Unexpected keys")
+            }
+            actions.append(.type("1+1"))
+            display = "1+1"
+        }
+        sky.calculator.equals = { target, expected in
+            guard target == calculator, expected.input == display, display == "1+1" else {
+                throw Failure("Unexpected equals")
+            }
+            resultOf = display
+            display = "2"
+        }
         var query = ""
         sky.isSearchField = { target, _ in
             target == chrome && tabs[selected] == "Google" && query.isEmpty
         }
-        var actions = [Action]()
         sky.front = { app }
         sky.focused = { _ in field }
         sky.currentWindow = {
@@ -61,12 +77,6 @@ extension Checks {
                 tabs.remove(at: selected)
                 selected -= 1
             case .launch(let name) where name == "Calculator": app = calculator
-            case .type(let text) where target == calculator && CalculatorInput.keys(text) != nil:
-                display += text.replacingOccurrences(of: " ", with: "")
-            case .key(.enter) where target == calculator && approval != nil:
-                let terms = display.split(separator: "+").compactMap { Int($0) }
-                guard terms.count == 2 else { throw Failure("Not an addition") }
-                display = String(terms.reduce(0, +))
             default: throw Failure("Unexpected input: " + action.description)
             }
             done(nil)
@@ -75,7 +85,7 @@ extension Checks {
             for _ in 0..<600 {
                 guard sky.live != nil else { throw Failure(sky.status) }
                 if (session.phase == .listening && !sky.busy)
-                    || (sky.busy && !sky.openingBrowser && !sky.planning)
+                    || (sky.busy && !sky.openingBrowser && !sky.planning && !sky.calculating)
                 {
                     return
                 }
@@ -128,10 +138,10 @@ extension Checks {
         try await turn("Do not close this tab") { tabs.count == 3 && selected == 2 }
         try await turn("Close this tab", confirm: true) { tabs == ["Unrelated tab", "New Tab"] }
         try await turn("Open Calculator") { app == calculator }
-        try await turn("Type 1+1") { display == "1+1" }
-        try await turn("Press Enter", confirm: true) { display == "2" }
+        try await turn("Insert 1+1") { display == "1+1" }
+        try await turn("Press Enter") { display == "2" }
         let before = actions.count
-        sky.input = "Type 123"
+        sky.input = "Open Calculator"
         sky.sendText()
         sky.stop()
         try await Task.sleep(for: .milliseconds(250))

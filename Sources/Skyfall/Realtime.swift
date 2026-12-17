@@ -58,6 +58,31 @@ import Foundation
     // Never request a second, independent mac_action from Realtime.
     var onTranscript: ((String) -> Void)?
     var handleLocal: ((String) -> Bool)?
+    var reviewReply: ((String) -> Void)?
+    private var answeringReview = false
+    private var pendingClears = 0
+    var reviewInputCleared: Bool { pendingClears == 0 }
+    func beginReview() {
+        reporting(true)
+        // Wait for the server to discard audio queued before the prompt.
+        // A previous, cancelled review can still have a clear in flight.
+        pendingClears += 1
+        send(["type": "input_audio_buffer.clear"])
+        if playedItem != nil {
+            playedItem = nil
+            outputBytes = 0
+            _ = audio.interrupt()
+        }
+    }
+    func endReview() {
+        reviewReply = nil
+        if answeringReview {
+            inputID = nil
+            answeringReview = false
+        }
+        localSpeech = false
+        phase = .working
+    }
     private var localSpeech = false
     func reporting(_ speaking: Bool) {
         localSpeech = speaking
@@ -69,7 +94,13 @@ import Foundation
     private var finalWords: String?
     private func deliverTranscript() {
         guard let id = inputID, committed, let finalWords else { return }
-        if let onTranscript {
+        if answeringReview {
+            inputID = nil
+            watchdog?.cancel()
+            phase = .working
+            send(["type": "conversation.item.delete", "item_id": id])
+            reviewReply?(finalWords)
+        } else if let onTranscript {
             inputID = nil
             onTranscript(finalWords)
         } else {
@@ -138,8 +169,13 @@ import Foundation
             Use search for a request to actually search Google or YouTube. Use navigate for scrolling even if a page is named.
             enter: no extra fields. For Equals in Calculator use enter.
             select_tab: title (the title fragment spoken by the user, for switching to an existing named browser tab).
-            observe: instruction (self-contained request for Terra to examine the current window, include resolved references).
-            Use observe for visual questions and specific visible controls. Never pretend to see the screen.
+            observe: instruction (the full visual task, resolving references). This is your computer use tool.
+            You CAN request clicks through observe. For a request to click a visible target or answer a
+            screen question, call mac_action with action "observe" and instruction describing the goal.
+            For example, "click the first result" requires {"action":"observe","instruction":"Click the first result"}.
+            Preserve the user’s request exactly. Resolve references only. Do not add permission requests.
+            Skyfall asks for window sharing, then Terra locates the target. Skyfall performs a click only
+            after separate approval. Never guess coordinates, claim to see the screen or assume approval.
             calendar: title, start (local yyyy-MM-ddTHH:mm), minutes (digits, default 30), browser (canonical name or default).
             For open Chrome and create an event, prepare ONE unsaved Google Calendar draft in Google Chrome.
             Ask for missing title, date and start time together first. Retain the browser and other details.
@@ -164,7 +200,9 @@ import Foundation
         ]
         let tool: JSON = [
             "type": "function", "name": "mac_action",
-            "description": "Propose a single supported Mac action for the user.", "parameters": params,
+            "description":
+                "Propose a Mac action. Use observe with an instruction for computer use, including clicks and visual questions in the current window.",
+            "parameters": params,
         ]
         let input: JSON = [
             "format": ["type": "audio/pcm", "rate": 24000] as JSON,
@@ -327,6 +365,7 @@ import Foundation
     func stop() {
         guard !closed else { return }
         closed = true
+        reviewReply = nil
         queue?.finish()
         task?.cancel()
         monitor?.cancel()
@@ -374,6 +413,9 @@ import Foundation
             }
         }
         level = min(1, Double(peak) / 11500)
+    }
+    func localResult(_ message: String) {
+        line(UUID().uuidString, "Skyfall", message)
     }
     private func line(_ id: String, _ role: String, _ text: String) {
         if let index = lines.firstIndex(where: { $0.id == id }) {
@@ -437,9 +479,24 @@ import Foundation
         let response = event["response"] as? JSON
         switch type {
         case "session.created": send(configuration)
+        case "input_audio_buffer.cleared":
+            if pendingClears > 0 { pendingClears -= 1 }
         case "input_audio_buffer.speech_started":
-            guard !textOnly, !localSpeech, let id, started.insert(id).inserted else { return }
-            interrupt()
+            guard !textOnly, let id, started.insert(id).inserted, !localSpeech else { return }
+            if answeringReview, inputID != nil {
+                // Never let a second utterance replace a pending cancellation.
+                watchdog?.cancel()
+                reviewReply?("")
+                return
+            }
+            answeringReview = reviewReply != nil
+            if answeringReview {
+                // Keep the original tool call open until the decision is made.
+                watchdog?.cancel()
+                phase = .listening
+            } else {
+                interrupt()
+            }
             inputID = id
             committed = false
             finalWords = nil

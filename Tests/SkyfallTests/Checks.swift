@@ -27,6 +27,14 @@ import SwiftUI
                 print("PASS · read assigned Linear issues via Codex and built the briefing row")
                 return
             }
+            if CommandLine.arguments.contains("visual-voice") {
+                try await Checks.visualVoice()
+                return
+            }
+            if CommandLine.arguments.contains("handsfree-voice") {
+                try await Checks.handsFreeVoice()
+                return
+            }
             if CommandLine.arguments.contains("brief-voice") {
                 try await Checks.briefVoice()
                 return
@@ -78,6 +86,7 @@ import SwiftUI
     var finished = false
     func start(_ handler: @escaping (SpeechEvent) -> Void) async throws {
         if denied { throw Failure("Microphone denied") }
+        finished = false
         emit = handler
         handler(.ready)
     }
@@ -251,6 +260,7 @@ import SwiftUI
         try await browserChecks()
         try await intentChecks()
         try await conversationChecks()
+        try await handsFree()
         try await visual()
         try terraChecks()
     }

@@ -23,27 +23,180 @@ enum CalculatorInput {
         return keys
     }
 
-    static func matches(_ expression: String, spoken: String) -> Bool {
-        guard let expected = keys(expression) else { return false }
+    enum Command: Equatable {
+        case expression(String, evaluate: Bool)
+        case equals
+    }
+
+    // Only an explicit arithmetic request in Apple Calculator may bypass the
+    // generic text and Return reviews. Never interpret prose as keypad input.
+    static func parse(_ words: String) -> Command? {
+        guard Commands.safe(words, limit: 180) else { return nil }
+        var phrase = words.lowercased().trimmingCharacters(in: .whitespaces)
+        if let last = phrase.last, ".!?".contains(last) { phrase.removeLast() }
+        if phrase.hasSuffix(" please") { phrase.removeLast(7) }
+        for prefix in ["can you ", "could you ", "would you ", "please "] where phrase.hasPrefix(prefix) {
+            phrase.removeFirst(prefix.count)
+        }
+        if ["enter", "press enter", "equals", "press equals", "equal", "press equal", "="].contains(phrase) {
+            return .equals
+        }
+        let verb = ["type ", "insert ", "enter ", "put ", "calculate ", "add "].first { phrase.hasPrefix($0) }
+        if let verb { phrase.removeFirst(verb.count) }
+        var evaluate = verb == "calculate " || verb == "add "
+        for suffix in [" and press enter", " and press equals", " equals"] where phrase.hasSuffix(suffix) {
+            phrase.removeLast(suffix.count)
+            evaluate = true
+            break
+        }
         let number = NumberFormatter()
         number.locale = Locale(identifier: "en_US")
         number.numberStyle = .spellOut
-        var phrase = spoken.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .?!"))
-        for prefix in ["please ", "can you ", "could you ", "type ", "enter ", "calculate ", "add "]
-        where phrase.hasPrefix(prefix) {
-            phrase.removeFirst(prefix.count)
-        }
         for (word, symbol) in [
             ("multiplied by", "*"), ("divided by", "/"), ("plus", "+"), ("minus", "-"), ("times", "*"),
             ("and", "+"),
         ] {
+            if word == "and" && verb != "add " { continue }
             phrase = phrase.replacingOccurrences(of: " " + word + " ", with: " " + symbol + " ")
         }
         let normalized = phrase.split(separator: " ").map { term in
             let value = String(term)
-            return term.first?.isLetter == true ? number.number(from: value)?.stringValue ?? value : value
+            if term.first?.isLetter == true, let n = number.number(from: value),
+                number.string(from: n) == value
+            {
+                return n.stringValue
+            }
+            return value
         }.joined(separator: " ")
-        return keys(normalized) == expected
+        guard keys(normalized) != nil, verb != nil || normalized.contains(where: { "+-*/×÷".contains($0) })
+        else { return nil }
+        return .expression(normalized.replacingOccurrences(of: " ", with: ""), evaluate: evaluate)
+    }
+    struct Display: Equatable {
+        let input: String
+        var previous: String? = nil
+        static func normalize(_ raw: String) -> String {
+            raw.filter { !$0.isWhitespace && $0 != "\u{200e}" && $0 != "\u{200f}" }
+                .replacingOccurrences(of: "−", with: "-").replacingOccurrences(of: "×", with: "*")
+                .replacingOccurrences(of: "÷", with: "/")
+        }
+    }
+    struct Driver {
+        var read: @MainActor (Target) throws -> Display = CalculatorInput.display
+        var type: @MainActor ([CGKeyCode], Target) throws -> Void = CalculatorInput.send
+        var equals: @MainActor (Target, Display) throws -> Void = CalculatorInput.equals
+        var wait: Duration = .milliseconds(1200)
+
+        @MainActor func run(_ command: Command, on app: Target, current: () -> Bool) async throws -> String {
+            func check() throws {
+                try Task.checkCancellation()
+                guard current() else { throw Window.changed }
+            }
+            func observe(_ expected: (Display) -> Bool) async throws -> Display {
+                let deadline = ContinuousClock.now.advanced(by: wait)
+                repeat {
+                    try await Task.sleep(for: .milliseconds(40))
+                    try check()
+                    let value = try read(app)
+                    if expected(value) { return value }
+                } while ContinuousClock.now < deadline
+                throw Failure("Calculator didn’t confirm the change. Check its display before retrying.")
+            }
+            try check()
+            var before = try read(app)
+            if case .expression(let text, let evaluate) = command {
+                let expected = Display.normalize(text)
+                guard let codes = CalculatorInput.keys(text) else { throw Failure("Unsupported expression.") }
+                if before.input != expected || before.previous != nil {
+                    guard before.input == "0" || before.previous != nil else {
+                        throw Failure("Calculator has unfinished input. Clear it first.")
+                    }
+                    try check()
+                    try type(codes, app)
+                    before = try await observe { $0.input == expected && $0.previous == nil }
+                }
+                if !evaluate { return "Calculator shows " + expected + "." }
+            }
+            guard before.previous == nil, CalculatorInput.keys(before.input) != nil,
+                before.input.contains(where: { "+-*/".contains($0) })
+            else {
+                throw Failure("Enter an expression in Calculator first.")
+            }
+            try check()
+            try equals(app, before)
+            let expression = before.input
+            let result = try await observe { value in
+                value.previous == expression
+                    && value.input.range(of: #"^-?[0-9]+(?:\.[0-9]+)?$"#, options: .regularExpression) != nil
+            }
+            return "Calculator shows " + result.input + "."
+        }
+    }
+
+    @MainActor private static func controls(_ target: Target) throws -> (Display, AXUIElement?) {
+        guard accepts(target), Target.front == target, !IsSecureEventInputEnabled() else {
+            throw Window.changed
+        }
+        guard AXIsProcessTrusted() else { throw Desktop.accessRequired }
+        let app = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(app, 0.15)
+        guard let focused = Desktop.attribute(app, kAXFocusedWindowAttribute),
+            CFGetTypeID(focused) == AXUIElementGetTypeID()
+        else { throw Window.changed }
+        let window = focused as! AXUIElement
+        guard Desktop.attribute(window, kAXIdentifierAttribute) as? String == "main",
+            Desktop.attribute(window, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+        else { throw Window.changed }
+        var stack = [window]
+        var fields = [String: String]()
+        var equals: AXUIElement?
+        let invalid = Failure("Can’t verify Calculator. Use its basic keypad and close the sidebar.")
+        let end = ContinuousClock.now.advanced(by: .milliseconds(450))
+        for _ in 0..<100 {
+            guard let node = stack.popLast() else { break }
+            guard ContinuousClock.now < end else { throw invalid }
+            let role = Desktop.attribute(node, kAXRoleAttribute) as? String
+            if role == "AXButton" {
+                let name = (Desktop.attribute(node, kAXTitleAttribute) as? String) ?? ""
+                let label = (Desktop.attribute(node, kAXDescriptionAttribute) as? String) ?? ""
+                let identifier = Desktop.attribute(node, kAXIdentifierAttribute) as? String ?? ""
+                if [name, label, identifier].contains(where: { ["Equals", "="].contains($0) }) {
+                    guard equals == nil else { throw invalid }
+                    equals = node
+                }
+                continue
+            }
+            let children = Desktop.attribute(node, kAXChildrenAttribute) as? [AXUIElement] ?? []
+            if role == "AXScrollArea" {
+                guard let id = Desktop.attribute(node, kAXIdentifierAttribute) as? String,
+                    ["StandardInputView", "StandardResultView"].contains(id)
+                else { continue }
+                let values = children.compactMap { child -> String? in
+                    guard Desktop.attribute(child, kAXRoleAttribute) as? String == "AXStaticText" else {
+                        return nil
+                    }
+                    return Desktop.attribute(child, kAXValueAttribute) as? String ?? Desktop.attribute(
+                        child, kAXDescriptionAttribute) as? String
+                }
+                guard fields[id] == nil, values.count == 1 else { throw invalid }
+                fields[id] = Display.normalize(values[0])
+            } else if ["AXWindow", "AXGroup", "AXSplitGroup"].contains(role ?? "") {
+                stack.append(contentsOf: children)
+            }
+        }
+        guard stack.isEmpty, let value = fields["StandardInputView"], !value.isEmpty, Target.front == target,
+            let current = Desktop.attribute(app, kAXFocusedWindowAttribute), CFEqual(window, current)
+        else { throw invalid }
+        return (Display(input: value, previous: fields["StandardResultView"]), equals)
+    }
+    @MainActor static func display(_ target: Target) throws -> Display { try controls(target).0 }
+    @MainActor static func equals(_ target: Target, _ expected: Display) throws {
+        let (value, button) = try controls(target)
+        guard value == expected, let button, !IsSecureEventInputEnabled(), Target.front == target,
+            AXUIElementPerformAction(button, kAXPressAction as CFString) == .success
+        else {
+            throw Failure("Couldn’t press Equals in Calculator.")
+        }
     }
     @MainActor static func accepts(_ target: Target) -> Bool {
         guard let app = NSRunningApplication(processIdentifier: target.pid) else { return false }

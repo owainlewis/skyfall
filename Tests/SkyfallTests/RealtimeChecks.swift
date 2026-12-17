@@ -28,8 +28,6 @@ extension Checks {
         try check(try BrowserTabs.index("swift", in: ["Google", "Swift.org"]) == 1)
         try rejects { _ = try BrowserTabs.index("swift", in: ["Swift 1", "Swift 2"]) }
         try rejects { _ = try BrowserTabs.index("private", in: ["Swift"]) }
-        try check(!CalculatorInput.matches("999", spoken: "type one plus one"))
-        try check(CalculatorInput.matches("1+1", spoken: "type 1+1."))
         let w = Realtime(audio: GeneratedVoice())
         let controller = Controller()
         var sent = [Action]()
@@ -161,10 +159,18 @@ extension Checks {
         sent.removeLast()
         controller.isBrowser = { _ in false }
         controller.isCalculator = { _ in true }
-        try turn("calc", "Type one plus one.")
+        var display = CalculatorInput.Display(input: "0")
+        controller.speak = { _ in }
+        controller.calculator.read = { _ in display }
+        controller.calculator.type = { codes, _ in
+            try check(codes == CalculatorInput.keys("1+1"))
+            sent.append(.type("1+1"))
+            display = .init(input: "1+1")
+        }
+        try turn("calc", "Insert one plus one.")
         try finish("calc", args: #"{"action":"type","text":"1 + 1"}"#)
-        try await until { sent.count == 3 }
-        try check(sent.last == .type("1 + 1") && controller.submission == nil)
+        try await until { sent.count == 3 && !controller.busy }
+        try check(sent.last == .type("1+1") && controller.submission == nil)
         try check(CalculatorInput.keys("1 + 1")?.count == 3)
         for blocked in [
             "1+1=", "1+1\n", "1+1;ls", "1+1⌘", "1+1+", "1++1", "1.3.4", "1 2",
@@ -181,15 +187,63 @@ extension Checks {
         try finish("query", args: type)
         try await until { sent.count == 4 || controller.submission != nil }
         try check(sent.last == .type("swift programming") && controller.submission == nil)
+        try turn("visual", "Click the first result.")
+        try finish(
+            "visual", args: #"{"action":"observe","instruction":"Ask permission to click the Swift video."}"#)
+        try await until { controller.sharing != nil }
+        let request = try JSONDecoder().decode(
+            [String: String].self, from: Data((controller.sharing?.prompt ?? "").utf8))
+        try check(request["currentRequest"] == "Click the first result.")
+        try check(request["referenceHint"] == "Ask permission to click the Swift video.")
+        try event("input_audio_buffer.cleared")
+        try await until { controller.reviewListening }
+        try event(started, ["item_id": "cancel-share"])
+        try event(commit, ["item_id": "cancel-share"])
+        try event(final, ["item_id": "cancel-share", "transcript": "Cancel"])
+        try check(controller.sharing == nil && sent.count == 4)
         try turn("rewrite", "Type something else")
         try finish("rewrite", args: type)
         try await until { controller.submission != nil }
         try check(sent.count == 4)
         controller.isSearchField = { _, _ in false }
+        try event(started, ["item_id": "before-prompt"])
+        try await Task.sleep(for: .milliseconds(550))
+        try check(!controller.reviewListening)
+        try event("input_audio_buffer.cleared")
+        try await until { controller.reviewListening }
+        try event(started, ["item_id": "before-prompt"])
+        try event(commit, ["item_id": "before-prompt"])
+        try event(final, ["item_id": "before-prompt", "transcript": "Confirm"])
+        try check(controller.reviewListening && sent.count == 4)
+        try event(started, ["item_id": "cancel-insert"])
+        try event(commit, ["item_id": "cancel-insert"])
+        try event(final, ["item_id": "cancel-insert", "transcript": "Cancel."])
+        try check(controller.submission == nil && sent.count == 4)
+        try turn("overlap", "Type swift programming")
+        try finish("overlap", args: type)
+        try await until { controller.submission != nil }
+        try event("input_audio_buffer.cleared")
+        try await until { controller.reviewListening }
+        try event(started, ["item_id": "slow-cancel"])
+        try event(commit, ["item_id": "slow-cancel"])
+        try event(started, ["item_id": "overlapping-confirm"])
+        try event(commit, ["item_id": "overlapping-confirm"])
+        try event(final, ["item_id": "overlapping-confirm", "transcript": "Confirm"])
+        try event(final, ["item_id": "slow-cancel", "transcript": "Cancel"])
+        try check(controller.submission == nil && sent.count == 4)
         try turn("ordinary", "Type swift programming")
         try finish("ordinary", args: type)
         try await until { controller.submission != nil }
         try check(sent.count == 4)
+        try event("input_audio_buffer.cleared")
+        try await until { controller.reviewListening }
+        try event(started, ["item_id": "approve-insert"])
+        try event(final, ["item_id": "approve-insert", "transcript": "Confirm."])
+        try check(sent.count == 4)
+        try event(commit, ["item_id": "approve-insert"])
+        try event(commit, ["item_id": "approve-insert"])
+        try check(sent.count == 5 && controller.submission == nil)
+        sent.removeLast()
         var delayed: Approval?
         var callback: ((Error?) -> Void)?
         controller.isSearchField = { _, _ in true }
@@ -232,15 +286,20 @@ extension Checks {
         input = nil
         player?.stop()
     }
-    func say(_ words: String) async throws {
+    static func fixture(_ words: String, leadIn: Bool = false) throws -> URL {
         let url = URL(fileURLWithPath: ".build/realtime.aiff")
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        process.arguments = ["-o", url.path, "--data-format=BEI16@44100", words]
+        process.arguments = [
+            "-o", url.path, "--data-format=BEI16@44100", leadIn ? "[[slnc 500]] " + words : words,
+        ]
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else { throw Failure("Audio fixture failed") }
-        let file = try AVAudioFile(forReading: url)
+        return url
+    }
+    func say(_ words: String) async throws {
+        let file = try AVAudioFile(forReading: Self.fixture(words))
         try Checks.check(file.processingFormat.sampleRate == 44100)
         silence?.cancel()
         let converter = try VoiceConverter(file.processingFormat)
