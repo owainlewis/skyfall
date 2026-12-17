@@ -298,6 +298,7 @@ make test
 | `make visual-voice` | Billable Realtime speech and Codex Terra with a generated image, two spoken approvals and a simulated click |
 | `make handsfree-voice` | Generated commands and approval replies through macOS 26 dictation and billable Realtime, with simulated targets and no mic |
 | `make browser-surface` | Opens public JS Paint and Wikipedia. Exercises real paste, cancellation, stale frames and scrolling. No model, mic or personal tabs. |
+| `make browser-read` | Opens a public Wikipedia window. Codex selects an article from a viewport. Skyfall verifies navigation and scrolling. No microphone. |
 | `make browser-voice` | Billable generated speech and Codex requests. Opens fresh JS Paint, draws a dog, saves the generated viewport to `.build/browser-dog.png` and asks a new turn to identify the animal. |
 | `make eval` | Live, billable Realtime text scenarios with simulated Chrome and Calculator, no mic or desktop input |
 | `make realtime` | Billable OpenAI API check with the project .env, quiet generated speech at 44.1 kHz, silent Mac playback, simulated Calendar and a real Calculator launch |

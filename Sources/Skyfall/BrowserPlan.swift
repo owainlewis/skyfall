@@ -56,9 +56,11 @@ enum BrowserPlan {
                 of: prefix
                     + #"(?:draw|sketch|paint|illustrate|add|color|colour|(?:make|create|give) (?:me )?(?:a |an )?(?:drawing|picture|illustration|sketch))\b"#,
                 options: .regularExpression) != nil,
-            let shapes = obj["shapes"] as? [[Any]], (1...64).contains(shapes.count),
-            shapes.allSatisfy(valid)
+            let shapes = obj["shapes"] as? [[Any]], (1...64).contains(shapes.count)
         else { throw invalid }
+        guard shapes.allSatisfy(valid) else {
+            throw Failure("Invalid drawing geometry. The canvas is unchanged.")
+        }
         return .draw(shapes)
     }
 
@@ -69,43 +71,51 @@ enum BrowserPlan {
         return n
     }
 
+    private static func scalar(_ value: Any?, max: Double) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+            (0...max).contains(number.doubleValue)
+        else { return nil }
+        return number.doubleValue
+    }
+
     private static func valid(_ shape: [Any]) -> Bool {
         guard shape.count == 4 || shape.count == 7,
             shape.prefix(2).allSatisfy({ ($0 as? String)?.wholeMatch(of: #/none|#[a-fA-F0-9]{6}/#) != nil }),
-            let width = number(shape[2], max: 20),
+            let width = scalar(shape[2], max: 20),
             shape[0] as? String != "none" || (shape[1] as? String != "none" && width > 0)
         else { return false }
         if shape.count == 7 {
-            return shape.suffix(4).allSatisfy { number($0, max: 640) != nil }
-                && number(shape[4], max: 360) != nil
-                && shape.suffix(2).allSatisfy { (number($0, max: 640) ?? 0) > 0 }
+            return scalar(shape[3], max: 640) != nil && scalar(shape[4], max: 360) != nil
+                && shape.suffix(2).allSatisfy { (scalar($0, max: 640) ?? 0) > 0 }
         }
         guard let path = shape[3] as? String, path.utf8.count <= 2048, path.first == "M" else { return false }
-        var remaining = 0
-        var digits = 0
-        var value = 0
-        for byte in (path + " ").utf8 {
-            if (48...57).contains(byte) {
-                digits += 1
-                value = value * 10 + Int(byte - 48)
-                guard digits <= 3, value <= 640 else { return false }
-                continue
-            }
-            if digits > 0 {
-                remaining -= 1
-                digits = 0
-                value = 0
-            }
-            if byte == 32 || byte == 44 { continue }
-            guard remaining == 0 else { return false }
-            switch byte {
-            case 77, 76: remaining = 2  // M L
-            case 81: remaining = 4  // Q
-            case 67: remaining = 6  // C
-            case 90: break  // Z
-            default: return false
+        // Path2D permits implicit command repetition. Check every group before rendering.
+        let arity: [Character: Int] = ["M": 2, "L": 2, "Q": 4, "C": 6, "Z": 0]
+        var required = 0
+        var values = 0
+        var index = path.startIndex
+        func complete() -> Bool {
+            required == 0 ? values == 0 : values > 0 && values.isMultiple(of: required)
+        }
+        while index < path.endIndex {
+            let char = path[index]
+            if let count = arity[char] {
+                guard complete() else { return false }
+                values = 0
+                required = count
+                path.formIndex(after: &index)
+            } else if char == " " || char == "," {
+                path.formIndex(after: &index)
+            } else {
+                guard required > 0,
+                    let match = path[index...].prefixMatch(of: #/[0-9]{1,3}(?:\.[0-9]{1,3})?/#),
+                    let value = Double(match.output), value <= 640
+                else { return false }
+                index = match.range.upperBound
+                if index < path.endIndex, !(" ,MLQCZ".contains(path[index])) { return false }
+                values += 1
             }
         }
-        return remaining == 0
+        return complete()
     }
 }

@@ -66,6 +66,6 @@ realtime: .build/checks
 rehearsal: .build/checks
 	.build/checks rehearsal
 
-.PHONY: brief-voice brief-linear handsfree-voice visual-voice browser-surface browser-voice
-brief-voice brief-linear handsfree-voice visual-voice browser-surface browser-voice: .build/checks
+.PHONY: brief-voice brief-linear handsfree-voice visual-voice browser-surface browser-voice browser-read
+brief-voice brief-linear handsfree-voice visual-voice browser-surface browser-voice browser-read: .build/checks
 	.build/checks $@

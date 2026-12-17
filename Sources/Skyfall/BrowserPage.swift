@@ -30,19 +30,38 @@ import WebKit
         }
     }
 
+    struct Link: Decodable, Equatable {
+        let href: String
+        let text: String
+        let x, y, width, height: Double
+    }
+
     struct Frame {
         let png: Data
         let revision: Int
         let url: URL
         let time: ContinuousClock.Instant
         var canvas: String?
+        var links: [Link] = []
+
+        func link(_ x: Int, _ y: Int) -> Link? {
+            let hits = links.filter { link in
+                CGRect(x: link.x, y: link.y, width: link.width, height: link.height).contains(
+                    CGPoint(x: x, y: y))
+            }
+            return hits.count == 1 ? hits.first : nil
+        }
 
         func matches(_ other: Frame, for plan: BrowserPlan) -> Bool {
             guard url == other.url, revision == other.revision else { return false }
             if case .draw = plan {
                 return canvas != nil && canvas == other.canvas
             }
-            return png == other.png
+            if case .link(let x, let y) = plan {
+                guard let pinned = link(x, y) else { return false }
+                return pinned == other.link(x, y)
+            }
+            return canvas != nil ? canvas == other.canvas : png == other.png
         }
     }
     private final class Window: NSWindow {
@@ -181,6 +200,7 @@ import WebKit
         let revision = window.revision
         let start = ContinuousClock.now
         var canvas: String?
+        var links = [Link]()
         if origin == Self.paint {
             // Fonts and seasonal decorations can animate outside the editor. Bind the
             // actual drawing surface independently of the full viewport sent for vision.
@@ -193,6 +213,24 @@ import WebKit
                     """, arguments: [:], in: nil, contentWorld: .defaultClient) as? String
             else { return }
             canvas = value
+        } else if let json = try? await web.callAsyncJavaScript(
+            """
+            const boxes = [];
+            for (const link of document.querySelectorAll('a[href]')) {
+                if (link.origin !== location.origin || !link.pathname.startsWith('/wiki/')) continue;
+                for (const r of link.getClientRects()) {
+                    if (r.bottom<=0 || r.right<=0 || r.top>=innerHeight || r.left>=innerWidth) continue;
+                    boxes.push({href:link.href, text:link.innerText.slice(0,128),
+                        x:r.left*1000/innerWidth, y:r.top*1000/innerHeight,
+                        width:r.width*1000/innerWidth, height:r.height*1000/innerHeight});
+                    if (boxes.length >= 512) break;
+                }
+                if (boxes.length >= 512) break;
+            }
+            return JSON.stringify(boxes);
+            """, arguments: [:], in: nil, contentWorld: .defaultClient) as? String, json.utf8.count <= 262144
+        {
+            links = (try? JSONDecoder().decode([Link].self, from: Data(json.utf8))) ?? []
         }
         let config = WKSnapshotConfiguration()
         config.snapshotWidth = NSNumber(value: min(640, web.bounds.width))
@@ -200,7 +238,7 @@ import WebKit
             let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
             let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
         else { return }
-        let next = Frame(png: png, revision: revision, url: url, time: start, canvas: canvas)
+        let next = Frame(png: png, revision: revision, url: url, time: start, canvas: canvas, links: links)
         guard valid(next) else { return }
         captureDuration = start.duration(to: .now)
         samples += 1
@@ -254,7 +292,8 @@ import WebKit
                 let href = try await web.callAsyncJavaScript(
                     "return document.elementFromPoint(innerWidth*x/1000, innerHeight*y/1000)?.closest('a')?.href || ''",
                     arguments: ["x": x, "y": y], in: nil, contentWorld: .defaultClient) as? String,
-                let url = URL(string: href), Self.allowed(url), url.host == origin.host, url != target.url,
+                href == target.link(x, y)?.href, let url = URL(string: href), Self.allowed(url),
+                url.host == origin.host, url != target.url,
                 valid(target), !Task.isCancelled
             else { throw Failure("No article link there.") }
             web.load(URLRequest(url: url))

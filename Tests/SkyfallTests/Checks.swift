@@ -20,6 +20,10 @@ import SwiftUI
                 try await Checks.browserVoice()
                 return
             }
+            if CommandLine.arguments.contains("browser-read") {
+                try await Checks.browserRead()
+                return
+            }
             if CommandLine.arguments.contains("browser-surface") {
                 try await Checks.browserSurface()
                 return

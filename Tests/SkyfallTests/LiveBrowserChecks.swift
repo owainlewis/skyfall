@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 #if SWIFT_PACKAGE
     @testable import Skyfall
@@ -19,8 +20,22 @@ extension Checks {
             png: Data([2]), revision: 1, url: BrowserPage.paint, time: .now, canvas: "a")
         try check(pinned.matches(refreshed, for: .draw(shapes)))
         try check(!pinned.matches(refreshed, for: .link(12, 13)))
+        var article = pinned
+        article.links = [
+            .init(href: "https://en.wikipedia.org/wiki/Dog", text: "Dog", x: 10, y: 10, width: 40, height: 30)
+        ]
+        refreshed.links = article.links
+        try check(article.matches(refreshed, for: .link(12, 13)))
+        refreshed.links = [
+            .init(href: "https://en.wikipedia.org/wiki/Cat", text: "Cat", x: 10, y: 10, width: 40, height: 30)
+        ]
+        try check(!article.matches(refreshed, for: .link(12, 13)))
         refreshed.canvas = "b"
+        try check(!pinned.matches(refreshed, for: .answer("unchanged")))
         try check(!pinned.matches(refreshed, for: .draw(shapes)))
+        let fractional = draw.replacingOccurrences(of: ",3,300", with: ",2.5,300.5")
+            .replacingOccurrences(of: "M10 20 Q", with: "M10.5 20 L11 21 14 25 Q")
+        try check((try? BrowserPlan.decode(fractional, for: prompt)) != nil)
         for raw in [
             draw.replacingOccurrences(of: "300", with: "99999"),
             draw.replacingOccurrences(of: "300", with: "true"),
@@ -226,5 +241,44 @@ extension Checks {
         try check(state.browserSession?.ready == true)
         state.stop()
         try check(state.browserSession == nil)
+    }
+}
+
+extension Checks {
+    static func browserRead() async throws {
+        _ = NSApplication.shared
+        let state = Controller()
+        state.realtimeEnabled = true
+        state.liveBrowser()
+        guard let session = state.browserSession else { throw Failure("missing browser") }
+        defer { state.stop() }
+        let panel = CommandPanel()
+        let host = NSHostingView(rootView: Widget(state: state))
+        host.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
+        panel.contentView = host
+        panel.setContentSize(host.fittingSize)
+        panel.makeKeyAndOrderFront(nil)
+        defer { panel.orderOut(nil) }
+        session.open(reading: true)
+        try await waitForBrowser { session.ready }
+        try await Task.sleep(for: .seconds(1))
+        let before = session.page?.latest?.url
+        session.submit("Open the featured article")
+        try await waitForBrowser { !session.busy }
+        guard session.page?.latest?.url != before, session.status.hasPrefix("Opened ") else {
+            throw Failure(session.status)
+        }
+        print("Verified article navigation")
+        session.submit("Scroll down the page")
+        try await waitForBrowser { !session.busy }
+        guard session.status == "Scrolled down." else { throw Failure(session.status) }
+        print("PASS · panel, visible link, navigation and scroll")
+    }
+    private static func waitForBrowser(_ predicate: () -> Bool) async throws {
+        for _ in 0..<650 {
+            if predicate() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw Failure("timed out")
     }
 }
