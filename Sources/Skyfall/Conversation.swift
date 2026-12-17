@@ -29,15 +29,37 @@ struct Conversation {
     }
 }
 
-@MainActor final class VoiceReply {
+@MainActor final class VoiceReply: NSObject, AVSpeechSynthesizerDelegate {
     private var synthesizer: AVSpeechSynthesizer?
 
-    var speaking: Bool { synthesizer?.isSpeaking == true }
+    // isSpeaking can still be false while a new utterance is starting.
+    // Keep the mic gated until that exact synthesizer finishes or is stopped.
+    var speaking: Bool { synthesizer != nil }
+
+    nonisolated func speechSynthesizer(_ sender: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance)
+    {
+        drained(sender)
+    }
+
+    nonisolated func speechSynthesizer(_ sender: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance)
+    {
+        drained(sender)
+    }
+
+    nonisolated private func drained(_ sender: AVSpeechSynthesizer) {
+        let id = ObjectIdentifier(sender)
+        Task { @MainActor [weak self] in
+            guard let self, let current = synthesizer, ObjectIdentifier(current) == id else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            if synthesizer === current { synthesizer = nil }
+        }
+    }
 
     func say(_ text: String) {
         stop()
         let voice = AVSpeechSynthesizer()
         synthesizer = voice
+        voice.delegate = self
         voice.speak(AVSpeechUtterance(string: text))
     }
 

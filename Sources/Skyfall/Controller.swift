@@ -274,7 +274,7 @@ final class Controller: ObservableObject {
     }
     private func resetOperation() {
         endVoiceReview()
-        if briefing || runningLocal {
+        if briefing || runningLocal || voiceReply.speaking {
             live?.reporting(false)
             changingApp = false
             runningLocal = false
@@ -348,8 +348,7 @@ final class Controller: ObservableObject {
         let words = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Commands.safe(words), !busy else { return }
         if let live, !live.textOnly || live.phase != .listening { return }
-        if handleBrief(words) || handleDesktop(words, realtime: true) { return }
-        brief = nil
+        if acceptLocal(words, fromVoice: false) { return }
         if let live {
             if live.submitText(words) { input = "" }
         } else if let key = Realtime.key() {
@@ -359,6 +358,11 @@ final class Controller: ObservableObject {
             session.start(key: key, firstText: words)
         }
     }
+    private func acceptLocal(_ words: String, fromVoice: Bool) -> Bool {
+        brief = nil
+        return handleBrief(words) || handleDesktop(words, fromVoice: fromVoice, realtime: true)
+    }
+
     func connect(_ session: Realtime) {
         stop()
         live = session
@@ -382,8 +386,25 @@ final class Controller: ObservableObject {
         }
         session.handleLocal = { [weak self, weak session] words in
             guard let self, let session, self.live === session else { return false }
-            self.brief = nil
-            return self.handleBrief(words) || self.handleDesktop(words, fromVoice: true, realtime: true)
+            return self.acceptLocal(words, fromVoice: true)
+        }
+        session.onReport = { [weak self, weak session] message in
+            guard let self, let session, self.live === session else { return }
+            self.status = message
+            session.reporting(true)
+            self.speak(message)
+            guard self.voiceReply.speaking else {
+                session.reporting(false)
+                return
+            }
+            let id = self.operation
+            self.pending = Task { [weak self, weak session] in
+                repeat {
+                    try? await Task.sleep(for: .milliseconds(200))
+                    guard !Task.isCancelled, self?.operation == id, self?.live === session else { return }
+                } while self?.voiceReply.speaking == true
+                session?.reporting(false)
+            }
         }
         session.onAction = { [weak self, weak session] raw, words, zone in
             guard let self, let session, self.live === session else { return }

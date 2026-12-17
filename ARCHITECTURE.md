@@ -71,13 +71,20 @@ flowchart TD
     Voice -->|Committed final transcript| Trigger{Morning briefing?}
     Trigger -->|Yes| Brief[Read operations rules and selected services]
     Brief -->|Results stay local| Panel
-    Trigger -->|No| Response[Request Realtime response]
-    Response -->|Spoken answers| Playback[Mac audio output]
+    Text -->|Realtime| Trigger
+    Trigger -->|No| Fast{Local desktop command?}
+    Fast -->|Yes| Local
+    Fast -->|No| Response[Silent AgentTurn decision]
+    Response -->|Conversation or clarification| Reply[Tools disabled]
+    Reply --> Playback[Mac audio output]
+    Response -->|Unsupported or missing tool| Blocked[No action taken]
     Response -->|One completed tool call| Gate[Validate proposal and target]
     Gate -->|Matches final local command| Router
     Gate -->|Needs review| Confirm
     Gate -->|Visual task| Share
-    Execute -->|Realtime tool result| Voice
+    Execute -->|Tool result for context| Voice
+    Execute -->|Actual status| Panel
+    Panel -->|Voice session| Spoken[Mac speech synthesis]
     Mic -->|On-device dictation| Speech[Apple speech on this Mac]
     Speech -->|Final transcript after a pause| Router
     Router -->|Briefing phrase| Brief
@@ -110,7 +117,7 @@ The previous shared voice processing graph could fail on startup with OSStatus `
 
 The local microphone test uses the same capture and conversion as the live session, with no WebSocket. It stops after ten seconds. A decaying peak limits the boost for quiet inputs to eight times their original amplitude. The panel shows the processed level and input name. Four seconds without buffers stops the session with an error. A silent buffer still counts as an active input. Changing inputs stops the session and only changes Skyfall’s saved device ID.
 
-Server voice activity detection commits after 700 ms of silence. Outside local and paired routes, Skyfall creates one response per committed item and checks a per-response token. On external microphones, new speech interrupts playback and truncates unplayed audio in the session. Only a completed response may propose a single `mac_action`. The first final transcript of the active turn is fixed before requesting a response. Late transcripts, repeated starts and changes to the visible history cannot authorize an action. Typed turns bind the original submitted text. Navigation must match the complete command including direction, or the controller declines it. A named tab needs an explicit request for that title and a unique match in the browser. Other actions use the same reviews as the Terra path. Visual requests preserve the user’s words separately from any model-generated hint for resolving references. They share a window only after permission. Terra proposes the step and Skyfall owns the approval. Tool results return to the voice model with further actions disabled for that reply. Skyfall displays up to 30 transcript entries in memory. Provider retention is separate.
+Server voice activity detection commits after 700 ms of silence. Outside local and paired routes, typed and committed voice requests create the same [AgentTurn](Sources/Skyfall/AgentTurn.swift). Each response has a unique token. The first pass requires a tool call, requests text output only and discards any streamed narration. A conversation or clarification decision can ask for a second response with tools disabled. That pass cannot trigger an action. It adds a round trip for conversation. Explicit recognized commands and common visual references cannot take that path. The classifier can still misinterpret unfamiliar wording. On external microphones, new speech interrupts playback and truncates unplayed audio in the session. Only a completed response may propose a single `mac_action`. The first final transcript of the active turn is fixed before requesting a response. Late transcripts, repeated starts and changes to the visible history cannot authorize an action. Typed turns bind the original submitted text. Navigation must match the complete command including direction, or the controller declines it. A named tab needs an explicit request for that title and a unique match in the browser. Other actions use the same reviews as the Terra path. Visual requests preserve the user’s words separately from any model-generated hint for resolving references. They share a window only after permission. Terra proposes the step and Skyfall owns the approval. Tool results go back into context. Skyfall displays the executor’s status and uses Mac speech synthesis to read it directly in voice mode. The model does not summarize an execution result. Skyfall displays up to 30 transcript entries in memory. Provider retention is separate.
 
 [VoiceOrb.swift](Sources/Skyfall/VoiceOrb.swift) hosts an offline copy of the particle and mesh renderer from agent-realtime-chat. The nonpersistent WebKit view receives the phase, a numeric volume level and reduced-motion preference. Its content security policy blocks external resources. The native SwiftUI panel handles all input.
 
@@ -170,6 +177,8 @@ Skyfall keeps no screenshot files, transcript journal or background screen strea
 SwiftPM describes the executable and XCTest target. Make compiles the same sources with the Apple SDK, creates an ad hoc signed app bundle and runs a standalone version of the offline suite. See the [verification commands and timing boundaries](README.md#verification) and [design notes](docs/design.md).
 
 ## Design review, 17 December 2026
+
+See the [comparison of six open-source projects and Skydive](docs/architecture-review.md).
 
 The live browser exercise used Codex directly to draw a puppy in JS Paint. It required selecting tools, dragging, filling shapes, inspecting the canvas and correcting earlier strokes. The normal Skyfall planner cannot execute that workflow. It accepts single clicks and text, and the paired Chrome session has no drawing result. A test that only verifies dispatch cannot establish that a picture exists.
 

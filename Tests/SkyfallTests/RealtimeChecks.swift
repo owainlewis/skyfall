@@ -103,9 +103,40 @@ extension Checks {
         try check(w.expected == nil)
         try await until { opened == 1 && !controller.busy }
         try check(w.lines.last?.text == "Opened Browser")
+        // Proposals must be silent. A model message cannot stand in for execution.
+        let plan = AgentTurn.Pass.plan.response(token: "task")
+        try check(plan["tool_choice"] as? String == "required")
+        try check(plan["output_modalities"] as? [String] == ["text"])
+        for words in ["Click the first result.", "What can you see?", "Describe this screen."] {
+            try check(AgentTurn(words: words).decision(#"{"action":"conversation"}"#) == .blocked)
+        }
+        var gated = false
+        controller.speak = { _ in gated = w.phase == .speaking }
+        try turn("invented", "Scroll down")
+        try event(
+            "response.output_audio.delta",
+            ["response_id": "invented", "item_id": "bogus", "delta": blank.base64EncodedString()])
+        try event(
+            "response.output_audio_transcript.done",
+            ["response_id": "invented", "item_id": "bogus", "transcript": "Done!"])
+        try finish("invented", count: 0)
+        try check(device.attempts == 0 && w.lines.last?.text == "No action taken." && sent.isEmpty)
+        try check(gated && w.phase == .listening)
+        controller.speak = { _ in }
+        try turn("bypass", "Scroll down")
+        try finish("bypass", args: #"{"action":"conversation"}"#)
+        try await until { w.phase != .working }
+        try check(w.expected == nil && sent.isEmpty && w.lines.last?.text == "No action taken.")
+        func conversation(_ id: String) throws {
+            try turn(id + "-request", "Tell me about the piano")
+            try finish(id + "-request", args: #"{"action":"conversation"}"#)
+            try check(w.expected != nil)
+            try event(
+                "response.created", ["response": ["id": id, "metadata": ["turn": w.expected ?? ""]] as JSON])
+        }
         // A broken speaker must never end this microphone session.
         device.playError = NSError(domain: NSOSStatusErrorDomain, code: -10875)
-        try turn("speaker", "Tell me about the piano")
+        try conversation("speaker")
         let delta: JSON = [
             "item_id": "reply", "response_id": "speaker", "delta": blank.base64EncodedString(),
         ]
@@ -119,7 +150,7 @@ extension Checks {
             w.phase == .listening && w.lines.last?.text == "Piano" && device.attempts == 1
                 && w.playbackUnavailable)
         device.suppressMicrophone = true
-        try turn("echo", "Tell me about the piano")
+        try conversation("echo")
         try finish("echo", count: 0)
         try check(w.phase == .speaking)
         device.suppressMicrophone = false
@@ -128,6 +159,9 @@ extension Checks {
         try finish("a")
         try await until { sent.count == 1 }
         try check(sent == [.scroll(up: false)])
+        try check(
+            w.expected == nil && w.lines.last?.text == controller.status
+                && controller.status.contains("unverified"))
         try turn("b")
         try turn("c")
         try finish("b")
@@ -454,10 +488,13 @@ extension Checks {
             Calendar.current.component(.hour, from: draft.start) == 10,
             Calendar.current.component(.minute, from: draft.start) == 30, drafts == 0
         else { throw Failure("Draft verification failed") }
+        var outcome = ""
+        state.speak = { outcome = $0 }
         let before = sound.output
         state.approveBrowser(state.operation)
-        try await waitFor { w.phase == .listening && sound.output > before }
-        try check(drafts == 1 && !w.playbackUnavailable)
+        try await waitFor { w.phase == .listening && outcome.contains("Sent draft") }
+        try check(
+            drafts == 1 && !w.playbackUnavailable && sound.output == before && w.lines.last?.text == outcome)
         print("Correct draft reviewed once, received spoken result")
         var launchReply = ""
         state.speak = { launchReply = $0 }
