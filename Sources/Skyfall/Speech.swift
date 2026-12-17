@@ -3,9 +3,21 @@ import Speech
 
 enum SpeechEvent {
     case ready
+    case sound
     case partial(String)
     case final(String)
     case failed(String)
+}
+
+// Input taps and generated fixtures provide noninterleaved float PCM.
+// A little energy defers an endpoint. Audio alone can never trigger a command.
+enum SpeechLevel {
+    static func active(_ pcm: AVAudioPCMBuffer) -> Bool {
+        guard let channel = pcm.floatChannelData?[0], pcm.frameLength > 0 else { return false }
+        var energy: Float = 0
+        for i in 0..<Int(pcm.frameLength) { energy += channel[i] * channel[i] }
+        return energy > Float(pcm.frameLength) * 0.0001
+    }
 }
 
 @MainActor protocol SpeechInput: AnyObject {
@@ -50,6 +62,7 @@ enum SpeechEvent {
         request.shouldReportPartialResults = true
         request.addsPunctuation = false
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            if SpeechLevel.active(buffer) { DispatchQueue.main.async { emit(.sound) } }
             request.append(buffer)
         }
         tapped = true

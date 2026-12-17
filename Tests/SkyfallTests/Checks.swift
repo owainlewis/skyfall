@@ -9,7 +9,64 @@ import SwiftUI
     }
 #else
     @main enum Runner {
-        @MainActor static func main() async throws {
+        @MainActor static func main() async {
+            do { try await run() } catch {
+                FileHandle.standardError.write(Data("Test failed: \(error.localizedDescription)\n".utf8))
+                exit(1)
+            }
+        }
+        @MainActor static func run() async throws {
+            if CommandLine.arguments.contains("browser-voice") {
+                try await Checks.browserVoice()
+                return
+            }
+            if CommandLine.arguments.contains("browser-read") {
+                try await Checks.browserRead()
+                return
+            }
+            if CommandLine.arguments.contains("browser-surface") {
+                try await Checks.browserSurface()
+                return
+            }
+            if CommandLine.arguments.contains("brief-linear") {
+                let rules = try BriefRules.load()
+                let brief = try await BriefClients(connectedLinear: ConnectedLinear.read).run(
+                    rules, keys: [:])
+                guard let row = brief.rows.first(where: { $0.id == .linear }) else {
+                    throw Failure("Missing Linear step.")
+                }
+                if row.problem { throw Failure(row.text) }
+                print("PASS · read assigned Linear issues via Codex and built the briefing row")
+                return
+            }
+            if CommandLine.arguments.contains("visual-voice") {
+                try await Checks.visualVoice()
+                return
+            }
+            if CommandLine.arguments.contains("handsfree-voice") {
+                try await Checks.handsFreeVoice()
+                return
+            }
+            if CommandLine.arguments.contains("brief-voice") {
+                try await Checks.briefVoice()
+                return
+            }
+            if CommandLine.arguments.contains("desktop-demo") {
+                try await Checks.desktopDemo()
+                return
+            }
+            if CommandLine.arguments.contains("eval") {
+                try await Checks.textFlows()
+                return
+            }
+            if CommandLine.arguments.contains("realtime") {
+                try await Checks.liveConversation()
+                return
+            }
+            if CommandLine.arguments.contains("rehearsal") {
+                try await Checks.rehearse()
+                return
+            }
             if CommandLine.arguments.contains("benchmark") {
                 try Checks.benchmark()
                 return
@@ -41,6 +98,7 @@ import SwiftUI
     var finished = false
     func start(_ handler: @escaping (SpeechEvent) -> Void) async throws {
         if denied { throw Failure("Microphone denied") }
+        finished = false
         emit = handler
         handler(.ready)
     }
@@ -86,12 +144,19 @@ import SwiftUI
         print("Panel hide/reopen and Calculator launch passed")
     }
 
-    static func rejects(_ work: () throws -> Void) throws {
+    static func rejects(file: String = #fileID, line: Int = #line, _ work: () throws -> Void) throws {
         do { try work() } catch { return }
-        throw Failure("Expected rejection")
+        throw Failure("Expected rejection at \(file):\(line)")
     }
 
     static func offline() async throws {
+        try await liveBrowserChecks()
+        try await browserLifecycle()
+        try await computerUseChecks()
+        try await briefingChecks()
+        let browser = "Open a new browser tab and go to google.com."
+        try check(try Commands.parse(browser)?.description == "Open https://google.com")
+
         for phrase in [
             "open Calculator!", "Please open Calculator.", "Open Calculator, please.",
             "Can you open Calculator?", "Launch Calculator",
@@ -124,18 +189,18 @@ import SwiftUI
         state.input = "scroll up"
         state.submit()
         try check(sent == [.scroll(up: true)])
-        state.hidePanel = { [weak state] in state?.stop() }
+        state.endEditing = { [weak state] in state?.stop() }
         state.input = "zoom out"
         state.submit()
         try check(sent.count == 1)
-        state.hidePanel = {}
+        state.endEditing = {}
         let speech = FakeSpeech()
         state.speech = speech
-        try check(state.talkTitle == "Talk")
+        try check(state.talkTitle == "Unmute")
         state.voice()
-        try check(state.preparing && state.talkTitle == "Starting…")
+        try check(state.preparing && state.talkTitle == "Mute")
         try await until { speech.emit != nil }
-        try check(state.talkTitle == "Finish" && state.recording)
+        try check(state.talkTitle == "Mute" && state.recording)
         let late = speech.emit
         try check(late != nil)
         late?(.partial("enter"))
@@ -146,21 +211,36 @@ import SwiftUI
         state.voice()
         try await until { speech.emit != nil }
         state.voice()
-        try check(speech.finished && state.talkTitle == "Finishing…")
+        try check(!state.listening && state.talkTitle == "Unmute")
+        speech.emit?(.final("zoom in"))
+        try check(sent.count == 1)
         state.voice()
-        try check(state.listening && !state.recording)
-        speech.emit?(.final("zoom in"))
-        speech.emit?(.final("zoom in"))
+        try await until { state.recording }
+        let first = speech.emit!
+        first(.final("zoom in"))
+        first(.final("zoom in"))
         try check(sent == [.scroll(up: true), .key(.zoomIn)])
-        for cancel in [true, false] {
-            speech.emit = nil
-            state.voice()
-            try await until { speech.emit != nil }
-            speech.emit?(.final("scroll down"))
-            try check(sent.count == 2)
-            if cancel { state.stop() } else { state.voice() }
+        state.pauseDelay = .milliseconds(5)
+        for phrase in ["zoom out", "Open Calculator", "press left"] {
+            try await until { state.recording }
+            let emit = speech.emit!
+            let count = sent.count
+            emit(.partial(phrase))
+            try await until { !state.recording }
+            try check(state.listening && sent.count == count)
+            emit(.final(phrase))
+            emit(.final(phrase))
+            try check(sent.count == count + 1 && state.listening)
         }
-        try check(sent.count == 3 && sent.last == .scroll(up: false))
+        try await until { state.recording }
+        speech.emit?(.final("zoom out"))
+        try check(sent.count == 6 && sent.last == .key(.zoomOut))
+        try await until { state.recording }
+        speech.emit?(.partial("What can you see?"))
+        try await until { !state.recording }
+        speech.emit?(.final("What can you see?"))
+        try check(state.listening && state.status.contains("Terra") && sent.count == 6)
+        state.stop()
         try Terra.verifyTools(["data": [JSON]()], disabled: [])
         let disabled: JSON = ["name": "fixture", "runtimeStatus": "disabled", "tools": JSON()]
         try Terra.verifyTools(["data": [disabled]], disabled: ["fixture"])
@@ -175,10 +255,10 @@ import SwiftUI
         state.voice()
         try await until { !state.listening }
         try check(!state.listening && state.status == "Microphone denied")
-        try check(state.talkTitle == "Talk" && !state.preparing)
+        try check(state.talkTitle == "Unmute" && !state.preparing)
         state.input = "open /tmp"
         state.submit()
-        try check(state.input == "open /tmp" && sent.count == 3)
+        try check(state.input == "open /tmp" && sent.count == 6)
         state.input = "open Calculator"
         state.perform = { _, _, _, done in done(Failure("Launch denied")) }
         state.submit()
@@ -188,6 +268,13 @@ import SwiftUI
         let id = state.operation
         state.hide()
         try check(hidden && id != state.operation)
+        try await realtimeChecks()
+        try await calendarChecks()
+        try await adversarial()
+        try await browserChecks()
+        try await intentChecks()
+        try await conversationChecks()
+        try await handsFree()
         try await visual()
         try terraChecks()
     }

@@ -11,7 +11,7 @@ make test
 make run
 ```
 
-Quit any older copy using the power button before testing a rebuilt panel. Use **Talk**, say “Open Calculator”, then choose **Finish**. The same shortcut, **Control + Option + Space**, starts and finishes speech.
+Quit any older copy using the power button before testing a rebuilt panel. Use **Unmute**, say “Open Calculator”, then pause. The same shortcut, **Control + Option + Space**, unmutes and mutes the mic.
 
 ## Before opening a pull request
 
@@ -33,6 +33,7 @@ The benchmark measures committed text to executor entry. A claim about user-visi
 | `make smoke` | Opens a test panel and Calculator in a logged-in Mac session |
 | `make voice` | Generates an English clip, transcribes it with macOS 26 speech assets, then opens Calculator. No mic input |
 | `make terra` | Uses Codex login and model allowance for a generated red rectangle. Sends no desktop image |
+| `make rehearsal` | macOS 26 US English assets and Codex access. Generated speech, simulated actions and synthetic Terra requests only |
 | `make package` | Builds both Mac architectures, signs and extracts the ZIP, checks each architecture and writes SHA256SUMS in dist |
 
 For a manual desktop check use an empty, disposable window. Check that Stop cancels a pending review and that changing the window invalidates the proposed action. Verify permissions using the app bundle. Tests must not change system settings.
