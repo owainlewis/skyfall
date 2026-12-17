@@ -30,11 +30,26 @@ enum CalculatorInput {
 
     // Only an explicit arithmetic request in Apple Calculator may bypass the
     // generic text and Return reviews. Never interpret prose as keypad input.
-    static func parse(_ words: String) -> Command? {
-        guard Commands.safe(words, limit: 180) else { return nil }
+    private static let targetSuffix = #" (?:in|into|on) (?:the )?(?:apple )?calculator(?: app)?$"#
+
+    private static func normalized(_ words: String) -> String {
         var phrase = words.lowercased().trimmingCharacters(in: .whitespaces)
         if let last = phrase.last, ".!?".contains(last) { phrase.removeLast() }
-        if phrase.hasSuffix(" please") { phrase.removeLast(7) }
+        if phrase.hasSuffix(" please") {
+            phrase.removeLast(7)
+            if phrase.last == "," { phrase.removeLast() }
+        }
+        return phrase.split(separator: " ").joined(separator: " ")
+    }
+
+    static func explicitlyTargeted(_ words: String) -> Bool {
+        words.localizedCaseInsensitiveContains("calculator")
+            && normalized(words).range(of: targetSuffix, options: .regularExpression) != nil
+    }
+
+    static func parse(_ words: String) -> Command? {
+        guard Commands.safe(words, limit: 180) else { return nil }
+        var phrase = normalized(words)
         for prefix in ["can you ", "could you ", "would you ", "please "] where phrase.hasPrefix(prefix) {
             phrase.removeFirst(prefix.count)
         }
@@ -43,6 +58,9 @@ enum CalculatorInput {
         }
         let verb = ["type ", "insert ", "enter ", "put ", "calculate ", "add "].first { phrase.hasPrefix($0) }
         if let verb { phrase.removeFirst(verb.count) }
+        if verb != nil {
+            phrase = phrase.replacingOccurrences(of: targetSuffix, with: "", options: .regularExpression)
+        }
         var evaluate = verb == "calculate " || verb == "add "
         for suffix in [" and press enter", " and press equals", " equals"] where phrase.hasSuffix(suffix) {
             phrase.removeLast(suffix.count)

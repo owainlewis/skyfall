@@ -120,7 +120,7 @@ struct VoiceShelf: View {
                         Circle().fill(state.micOn ? Color.mint : Color.gray).frame(width: 7, height: 7)
                         Text(
                             state.micOn
-                                ? (state.busy && !state.briefing && !state.calculating && !state.planning
+                                ? (state.busy && !state.briefing && !state.runningLocal && !state.planning
                                     && !state.openingBrowser
                                     && !state.inserting
                                     ? (state.reviewListening ? "Listening for approval" : "Review request")
@@ -145,7 +145,10 @@ struct VoiceShelf: View {
                             Text(verbatim: session.inputName).lineLimit(1).font(.caption).foregroundStyle(
                                 .secondary)
                         }
-                        if session.silent {
+                        if session.playbackUnavailable {
+                            Text("Speaker unavailable. Replies are shown here.").font(.caption)
+                                .foregroundStyle(.orange)
+                        } else if session.silent {
                             Text("No signal yet. Choose … → Microphone.").font(.caption).foregroundStyle(
                                 .orange)
                         }

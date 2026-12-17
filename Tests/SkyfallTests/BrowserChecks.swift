@@ -7,6 +7,45 @@ import Carbon
 
 extension Checks {
     static func verifyBrowserInput() async throws {
+        // An Electron editor may expose its focused field only after the
+        // accessibility tree has been requested. Never type on a stale reply.
+        let state = Controller()
+        let slack = Target(pid: 555, name: "Slack")
+        state.front = { slack }
+        state.currentWindow = { Window(target: $0, number: 1, bounds: .zero) }
+        var requests = 0
+        var ready = false
+        let editor = AXUIElementCreateApplication(getpid())
+        state.editable = { _ in true }
+        state.prepareEditor = { _ in
+            requests += 1
+            return true
+        }
+        state.focused = { _ in
+            guard ready else { throw Failure("No focus") }
+            return editor
+        }
+        var sends = 0
+        state.perform = { action, target, binding, done in
+            try check(action == .type("draft") && target == slack && binding?.focus == editor)
+            sends += 1
+            done(nil)
+        }
+        state.input = "type draft"
+        state.submit()
+        try check(requests == 1 && sends == 0)
+        try await Task.sleep(for: .milliseconds(55))
+        ready = true
+        try await until { state.submission != nil }
+        state.enter(state.operation)
+        try check(sends == 1)
+        ready = false
+        state.input = "type draft"
+        state.submit()
+        state.stop()
+        ready = true
+        try await Task.sleep(for: .milliseconds(100))
+        try check(sends == 1 && state.submission == nil)
         typealias Edit = BrowserInput.Edit
         let empty = Edit(value: "", range: nil)
         var typed = ""
@@ -41,6 +80,7 @@ extension Checks {
     }
 
     static func browserChecks() async throws {
+        try check(try Commands.parse("Open browser tab") == .key(.newTab))
         try check(BrowserInput.pageKey(up: false) == kVK_PageDown)
         try check(BrowserInput.pageKey(up: true) == kVK_PageUp)
         for phrase in [

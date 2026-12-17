@@ -99,30 +99,94 @@ final class Controller: ObservableObject {
     }
 
     var calculator = CalculatorInput.Driver()
-    @Published private(set) var calculating = false
+    @Published private(set) var runningLocal = false
 
-    private func handleCalculator(_ words: String, fromVoice: Bool = false) -> Bool {
-        guard let target = front(), isCalculator(target), let command = CalculatorInput.parse(words) else {
+    var closeWindow: (Window) async throws -> Void = AppControl.close
+    var isSystemApp: (Target) -> Bool = {
+        NSRunningApplication(processIdentifier: $0.pid)?.bundleURL?.path.hasPrefix("/System/Applications/")
+            == true
+    }
+    private var changingApp = false
+
+    private func handleDesktop(_ words: String, fromVoice: Bool = false, realtime: Bool = false) -> Bool {
+        let target = front()
+        let work: () async throws -> String
+        func boundWindow() -> Window? { fromVoice ? voiceWindow : target.flatMap { try? currentWindow($0) } }
+        let valid = !fromVoice || (!voiceInvalidated && voiceTarget == target)
+        var changesApp = false
+        var confirmClose = false
+        if target.map(isCalculator) == true || CalculatorInput.explicitlyTargeted(words),
+            let command = CalculatorInput.parse(words)
+        {
+            let original = boundWindow()
+            work = { [self] in
+                guard let target, isCalculator(target) else {
+                    throw Failure("Bring Calculator to the front first.")
+                }
+                return try await calculator.run(command, on: target) {
+                    self.front() == target && original != nil && (try? self.currentWindow(target)) == original
+                }
+            }
+        } else if let name = AppControl.closeName(words) {
+            let original = boundWindow()
+            changesApp = true
+            confirmClose =
+                target.map { !isSystemApp($0) || !["Calendar", "Calculator"].contains($0.name) } ?? true
+            work = { [self] in
+                guard let target, let original,
+                    AppControl.names(name).contains(target.name.lowercased())
+                        || (AppControl.names(name).contains("apple " + target.name.lowercased())
+                            && isSystemApp(target))
+                else { throw Failure("Bring " + name + " to the front before closing it.") }
+                guard front() == target, try currentWindow(target) == original else { throw Window.changed }
+                if confirmClose {
+                    try confirm(.closeWindow, target: target)
+                    return ""
+                }
+                try await closeWindow(original)
+                return "Closed the " + target.name + " window."
+            }
+        } else if realtime, (try? Commands.parse(words)) == .browser(.open) {
+            changesApp = true
+            work = { [self] in try await activateBrowser(nil) }
+        } else if realtime, let name = AppControl.launchName(words) {
+            changesApp = true
+            work = { [self] in
+                if let browser = installedBrowser(name) { return try await activateBrowser(browser) }
+                try await withCheckedThrowingContinuation {
+                    (continuation: CheckedContinuation<Void, Error>) in
+                    do {
+                        try perform(.launch(name), nil, nil) { error in
+                            if let error {
+                                continuation.resume(throwing: error)
+                            } else {
+                                continuation.resume()
+                            }
+                        }
+                    } catch { continuation.resume(throwing: error) }
+                }
+                return "Opened " + name
+            }
+        } else {
             return false
         }
-        let original = fromVoice ? voiceWindow : try? currentWindow(target)
-        let valid = !fromVoice || (!voiceInvalidated && voiceTarget == target)
         resetOperation()
         let id = operation
         brief = nil
         input = ""
-        calculating = true
-        status = "Checking Calculator…"
+        runningLocal = true
+        status = "Working…"
         pending = Task { [weak self] in
-            guard let self, self.operation == id else { return }
+            guard let self, self.operation == id, !Task.isCancelled else { return }
             let message: String
             do {
-                message = try await self.calculator.run(command, on: target) {
-                    valid && self.operation == id && self.front() == target && original != nil
-                        && (try? self.currentWindow(target)) == original
-                }
+                guard valid, self.front() == target else { throw Window.changed }
+                self.changingApp = changesApp && !confirmClose
+                message = try await work()
             } catch { message = error.localizedDescription }
             guard self.operation == id, !Task.isCancelled else { return }
+            self.changingApp = false
+            if self.submission != nil { return }
             self.live?.localResult(message)
             await self.localReply(message, id: id)
         }
@@ -210,9 +274,10 @@ final class Controller: ObservableObject {
     }
     private func resetOperation() {
         endVoiceReview()
-        if briefing || calculating {
+        if briefing || runningLocal {
             live?.reporting(false)
-            calculating = false
+            changingApp = false
+            runningLocal = false
             briefing = false
         }
         voiceReply.stop()
@@ -283,7 +348,7 @@ final class Controller: ObservableObject {
         let words = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard Commands.safe(words), !busy else { return }
         if let live, !live.textOnly || live.phase != .listening { return }
-        if handleBrief(words) || handleCalculator(words) { return }
+        if handleBrief(words) || handleDesktop(words, realtime: true) { return }
         brief = nil
         if let live {
             if live.submitText(words) { input = "" }
@@ -318,7 +383,7 @@ final class Controller: ObservableObject {
         session.handleLocal = { [weak self, weak session] words in
             guard let self, let session, self.live === session else { return false }
             self.brief = nil
-            return self.handleBrief(words) || self.handleCalculator(words, fromVoice: true)
+            return self.handleBrief(words) || self.handleDesktop(words, fromVoice: true, realtime: true)
         }
         session.onAction = { [weak self, weak session] raw, words, zone in
             guard let self, let session, self.live === session else { return }
@@ -442,7 +507,7 @@ final class Controller: ObservableObject {
     }
 
     func interrupted() {
-        if briefing { return }
+        if briefing || changingApp { return }
         if live != nil { voiceInvalidated = true }
         guard busy, !preparing else { return }
         if let interpreting, interpreting.target == front() {
@@ -607,6 +672,19 @@ final class Controller: ObservableObject {
         submit(browser: sessionBrowser)
     }
 
+    private func activateBrowser(_ selected: URL?) async throws -> String {
+        let app = try await openBrowser(nil, selected)
+        try Task.checkCancellation()
+        for _ in 0..<60 where front() != app {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try Task.checkCancellation()
+        guard front() == app else { throw Failure("Couldn’t verify browser activation.") }
+        selectedBrowser = selected.map { (app, $0) }
+        clearSite()
+        return "Opened " + app.name
+    }
+
     private func navigate(_ command: BrowserCommand, original: String, browser: URL? = nil) {
         let id = operation
         let selected: URL?
@@ -656,6 +734,8 @@ final class Controller: ObservableObject {
                 if case .calendar = command {
                     message =
                         "Sent draft to " + app.name + ". Check the account and click Save in Google Calendar."
+                } else if command == .open {
+                    message = front() == app ? "Opened " + app.name : "Couldn’t verify browser activation."
                 } else {
                     message = "Sent to " + app.name + " · " + command.description
                 }
@@ -703,7 +783,7 @@ final class Controller: ObservableObject {
     func submit(browser: URL? = nil) {
         guard !input.isEmpty else { return }
         let command = input
-        if handleBrief(command) || handleCalculator(command) { return }
+        if handleBrief(command) || handleDesktop(command) { return }
         brief = nil
         resetOperation()
         input = ""
@@ -739,6 +819,7 @@ final class Controller: ObservableObject {
                 navigate(request, original: command, browser: browser)
                 return
             }
+            if case .type = action, let target, try waitForEditor(action, target) { return }
             if micOn || live != nil, case .type = action {
                 guard let target else { throw Window.changed }
                 try confirm(action, target: target)
@@ -834,6 +915,23 @@ final class Controller: ObservableObject {
         else { throw Window.changed }
         endEditing()
         guard binding.id == operation else { return }
+        if action == .closeWindow {
+            timer?.cancel()
+            pending = Task { [weak self] in
+                guard let self, operation == binding.id, !Task.isCancelled else { return }
+                changingApp = true
+                let message: String
+                do {
+                    try await closeWindow(binding.window)
+                    message = "Closed the " + target.name + " window."
+                } catch { message = error.localizedDescription }
+                guard operation == binding.id, !Task.isCancelled else { return }
+                changingApp = false
+                live?.localResult(message)
+                await localReply(message, id: binding.id)
+            }
+            return
+        }
         if case .type = action { beginInsertion() }
         var delivery = binding
         delivery.current = { [weak self] in self?.operation == binding.id }
@@ -864,7 +962,7 @@ final class Controller: ObservableObject {
         micOn || !conversation.isEmpty || busy || (speakReplies && status.hasPrefix("Terra · "))
     }
     var busy: Bool {
-        briefing || calculating || launchReview != nil || openingBrowser || textOffer != nil
+        briefing || runningLocal || launchReview != nil || openingBrowser || textOffer != nil
             || browserReview != nil
             || planning
             || submission != nil || inserting
@@ -1055,6 +1153,10 @@ final class Controller: ObservableObject {
             askByVoice(.share, "Share the \(screenOption.window.target.name) window once with OpenAI Terra?")
         case .act(.launch(let name)):
             launchReview = LaunchReview(offer: offer, name: name)
+            if let native = try? Commands.parse(offer.prompt), matches(native, .launch(name)) {
+                approveLaunch(id)
+                return
+            }
             status = source + "Open " + name + "?"
             timeout(id, seconds: 30)
             askByVoice(.launch, status)
@@ -1070,6 +1172,7 @@ final class Controller: ObservableObject {
             askByVoice(.browser, status)
         case .act(let action):
             guard let target = offer.target else { throw Window.changed }
+            if case .type = action, try waitForEditor(action, target) { return }
             try confirm(action, target: target)
         case .answer(let text):
             answer(text, to: offer.prompt, in: offer.target)
@@ -1092,14 +1195,49 @@ final class Controller: ObservableObject {
         navigate(review.command, original: review.offer.prompt, browser: sessionBrowser)
     }
 
-    private func confirm(_ action: Action, target: Target) throws {
+    var prepareEditor: (Target) throws -> Bool = BrowserInput.prepareEditor
+    var editable: (AXUIElement) -> Bool = Desktop.editable
+
+    private func waitForEditor(_ action: Action, _ target: Target) throws -> Bool {
+        guard try prepareEditor(target) else { return false }
+        let window = try currentWindow(target)
+        let id = operation
+        planning = true
+        status = "Checking the editor in " + target.name + "…"
+        pending = Task { [weak self] in
+            guard let self else { return }
+            do {
+                for _ in 0..<12 {
+                    try Task.checkCancellation()
+                    guard operation == id, front() == target, try currentWindow(target) == window
+                    else { throw Window.changed }
+                    if let field = try? focused(target), editable(field) {
+                        planning = false
+                        try confirm(
+                            action, target: target, editor: Approval(id: id, window: window, focus: field))
+                        return
+                    }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                throw Failure(
+                    "Focus a writable text field in " + target.name + " and try again. No text sent.")
+            } catch {
+                if operation == id && !Task.isCancelled { fail(error) }
+            }
+        }
+        return true
+    }
+
+    private func confirm(_ action: Action, target: Target, editor: Approval? = nil) throws {
         if action == .key(.closeTab) || action == .key(.newTab) {
             guard isBrowser(target) else { throw Failure("Focus a web browser first.") }
         }
-        submission = try Approval(id: operation, window: currentWindow(target), focus: focused(target))
+        submission =
+            try editor ?? Approval(id: operation, window: currentWindow(target), focus: focused(target))
         pendingInput = action
         switch action {
         case .type(let text): status = "Insert “\(text)” in \(target.name)?"
+        case .closeWindow: status = "Close the front window of " + target.name + "?"
         case .key(.enter): status = "Press Enter in \(target.name)? This may submit a form or run a command."
         case .key(.closeTab):
             status = "Close the current tab in \(target.name)? The last tab may close the window."

@@ -34,6 +34,7 @@ enum Key: String, CaseIterable {
 enum Action: Equatable {
     case browser(BrowserCommand)
     case launch(String)
+    case closeWindow
     case scroll(up: Bool)
     case key(Key)
     case type(String)
@@ -48,6 +49,7 @@ enum Action: Equatable {
     var description: String {
         switch self {
         case .browser(let command): return command.description
+        case .closeWindow: return "Close window"
         case .launch(let app): return "Open \(app)"
         case .scroll(let up): return up ? "Scroll up" : "Scroll down"
         case .key(let key): return "Press \(key.rawValue)"
@@ -98,7 +100,10 @@ enum Commands {
             if text.last == "," { text.removeLast() }
         }
         let words = text.lowercased().split(separator: " ").joined(separator: " ")
-        if ["open a new tab", "open new tab", "open a new browser tab", "open new browser tab"].contains(
+        if [
+            "open a new tab", "open new tab", "open a new browser tab", "open new browser tab",
+            "open browser tab", "open a browser tab",
+        ].contains(
             words)
         {
             return .key(.newTab)
@@ -208,6 +213,11 @@ enum Desktop {
         return element
     }
 
+    static func editable(_ field: AXUIElement) -> Bool {
+        ["AXTextField", "AXTextArea", "AXComboBox"].contains(
+            attribute(field, kAXRoleAttribute) as? String ?? "")
+    }
+
     @MainActor static func perform(
         _ action: Action, on target: Target?, approval: Approval? = nil,
         completion: @escaping (Error?) -> Void
@@ -247,13 +257,11 @@ enum Desktop {
             throw Failure("Focus changed. Try again.")
         }
         switch action {
-        case .launch, .browser, .switchTab: throw Failure("Unexpected input action.")
+        case .launch, .browser, .switchTab, .closeWindow: throw Failure("Unexpected input action.")
         case .type(let text):
-            guard Commands.safe(text),
-                ["AXTextField", "AXTextArea", "AXComboBox"].contains(
-                    attribute(field, kAXRoleAttribute) as? String ?? "")
+            guard Commands.safe(text), editable(field)
             else { throw Failure("Click an editable, non-secure text field first.") }
-            if BrowserInput.chrome(target) {
+            if BrowserInput.chrome(target) || BrowserInput.electron(target) {
                 try BrowserInput.insert(
                     text, in: field, on: target, binding: approval, completion: completion)
                 return

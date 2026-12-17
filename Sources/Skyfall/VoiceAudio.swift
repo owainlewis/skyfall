@@ -1,6 +1,7 @@
 import AVFoundation
 
 @MainActor protocol VoiceAudio: AnyObject {
+    var suppressMicrophone: Bool { get }
     func start(_ input: @escaping (Data) -> Void) async throws
     func play(_ pcm: Data, drained: @escaping () -> Void) throws
     func interrupt() -> Int
@@ -56,14 +57,17 @@ final class VoiceConverter {
     }
 }
 
+/// Capture never initializes speaker hardware. Playback is created only on the first reply.
 @MainActor final class MacVoiceAudio: VoiceAudio {
-    private let engine = AVAudioEngine()
+    private var engine: AVAudioEngine?
     private let player = AVAudioPlayerNode()
+    private var captureID: UUID?
+    private var echoGuard = false
+    private var quietUntil = ContinuousClock.now
+    var suppressMicrophone: Bool { echoGuard && (queued > 0 || .now < quietUntil) }
     private let format = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
-    private var installed = false
     private var queued = 0
     private var generation = 0
-    private var observer: NSObjectProtocol?
     private var direct: DirectMicrophone?
     private(set) var name = "System microphone"
 
@@ -72,10 +76,6 @@ final class VoiceConverter {
             throw Failure("Allow microphone access for Skyfall in System Settings.")
         }
         try Task.checkCancellation()
-        guard engine.outputNode.outputFormat(forBus: 0).channelCount > 0
-        else {
-            throw Failure("Select a microphone and speakers in Sound settings.")
-        }
         let selection = UserDefaults.standard.string(forKey: "realtimeMic") ?? ""
         let device =
             selection.isEmpty
@@ -83,46 +83,33 @@ final class VoiceConverter {
             : DirectMicrophone.devices.first(where: { $0.uniqueID == selection })
         guard let device else { throw Failure("Microphone unavailable. Choose another in the … menu.") }
         name = device.localizedName
-        let builtInDefault =
-            device.transportType == Int32(kAudioDeviceTransportTypeBuiltIn)
-            && device.uniqueID == AVCaptureDevice.default(for: .audio)?.uniqueID
-        if !builtInDefault {
-            direct = try DirectMicrophone(device: device, input: input)
-            attachPlayer()
-            try engine.start()
-            direct?.start()
-            return
+        let id = UUID()
+        let capture = try DirectMicrophone(device: device) { [weak self] data in
+            guard self?.captureID == id else { return }
+            input(data)
         }
-        let node = engine.inputNode
-        guard node.outputFormat(forBus: 0).channelCount > 0 else {
-            throw Failure("Choose a working microphone.")
-        }
-        // Keep system echo cancellation for the built-in mic and speakers.
-        try node.setVoiceProcessingEnabled(true)
-        attachPlayer()
-        let converter = try VoiceConverter(node.outputFormat(forBus: 0))
-        node.installTap(onBus: 0, bufferSize: 2048, format: nil) { buffer, _ in
-            let copy = converter.pcm(buffer)
-            if copy?.isEmpty == true { return }
-            DispatchQueue.main.async { input(copy ?? Data()) }
-        }
-        installed = true
-        try engine.start()
-        observer = NotificationCenter.default.addObserver(
-            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-        ) { _ in DispatchQueue.main.async { input(Data()) } }
+        captureID = id
+        direct = capture
+        echoGuard = device.transportType == Int32(kAudioDeviceTransportTypeBuiltIn)
+        capture.start()
     }
 
-    private func attachPlayer() {
-        engine.attach(player)
-        engine.connect(player, to: engine.mainMixerNode, format: format)
+    private func startPlayback(silent: Bool = false) throws {
+        let output = AVAudioEngine()
+        let hardware = output.outputNode.outputFormat(forBus: 0)
+        guard hardware.channelCount > 0, hardware.sampleRate > 0 else {
+            throw Failure("Speaker unavailable.")
+        }
+        output.attach(player)
+        output.connect(player, to: output.mainMixerNode, format: format)
+        if silent { output.mainMixerNode.outputVolume = 0 }
+        try output.start()
+        engine = output
     }
 
     #if CHECKS || SWIFT_PACKAGE
         func startSilentPlayback() throws {
-            attachPlayer()
-            engine.mainMixerNode.outputVolume = 0
-            try engine.start()
+            try startPlayback(silent: true)
         }
     #endif
 
@@ -142,7 +129,8 @@ final class VoiceConverter {
     }
 
     func play(_ pcm: Data, drained: @escaping () -> Void) throws {
-        guard engine.isRunning else { throw Failure("Audio device changed. Start voice again.") }
+        if engine == nil { try startPlayback() }
+        guard engine?.isRunning == true else { throw Failure("Audio device changed. Start voice again.") }
         let buffer = try Self.playbackBuffer(pcm, format: format)
         let id = generation
         queued += 1
@@ -151,6 +139,7 @@ final class VoiceConverter {
                 guard let self, self.generation == id else { return }
                 self.queued -= 1
                 if self.queued == 0 {
+                    self.quietUntil = .now.advanced(by: .milliseconds(300))
                     self.player.stop()
                     drained()
                 }
@@ -159,7 +148,8 @@ final class VoiceConverter {
         if !player.isPlaying { player.play() }
     }
     func interrupt() -> Int {
-        guard player.engine != nil else { return 0 }
+        guard player.engine != nil, queued > 0 else { return 0 }
+        quietUntil = .now.advanced(by: .milliseconds(300))
         let played = player.lastRenderTime.flatMap { player.playerTime(forNodeTime: $0) }?.sampleTime ?? 0
         generation += 1
         queued = 0
@@ -167,18 +157,13 @@ final class VoiceConverter {
         return max(0, Int(played) / 24)
     }
     func stop() {
-        if let observer {
-            NotificationCenter.default.removeObserver(observer)
-            self.observer = nil
-        }
+        captureID = nil
         direct?.stop()
         direct = nil
         _ = interrupt()
-        if installed {
-            engine.inputNode.removeTap(onBus: 0)
-            installed = false
-        }
-        engine.stop()
+        engine?.stop()
+        engine?.detach(player)
+        engine = nil
     }
 }
 
@@ -195,8 +180,7 @@ enum VoiceLevel {
     }
 }
 
-/// External and non-default inputs use AVCaptureSession, independent of the system output and
-/// the voice-processing aggregate device. No device defaults are changed.
+/// Each input uses a device-bound session, independent of playback and system defaults.
 final class DirectMicrophone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     static var devices: [AVCaptureDevice] {
         AVCaptureDevice.DiscoverySession(

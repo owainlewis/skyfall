@@ -85,7 +85,7 @@ extension Checks {
             for _ in 0..<600 {
                 guard sky.live != nil else { throw Failure(sky.status) }
                 if (session.phase == .listening && !sky.busy)
-                    || (sky.busy && !sky.openingBrowser && !sky.planning && !sky.calculating)
+                    || (sky.busy && !sky.openingBrowser && !sky.planning && !sky.runningLocal)
                 {
                     return
                 }
@@ -138,10 +138,10 @@ extension Checks {
         try await turn("Do not close this tab") { tabs.count == 3 && selected == 2 }
         try await turn("Close this tab", confirm: true) { tabs == ["Unrelated tab", "New Tab"] }
         try await turn("Open Calculator") { app == calculator }
-        try await turn("Insert 1+1") { display == "1+1" }
+        try await turn("Put 1+1 into calculator") { display == "1+1" }
         try await turn("Press Enter") { display == "2" }
         let before = actions.count
-        sky.input = "Open Calculator"
+        sky.input = "Tell me about the piano"
         sky.sendText()
         sky.stop()
         try await Task.sleep(for: .milliseconds(250))

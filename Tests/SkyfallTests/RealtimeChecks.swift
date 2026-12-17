@@ -7,6 +7,23 @@ import AppKit
 
 extension Checks {
     static func realtimeChecks() async throws {
+        let slowMic = GeneratedVoice()
+        slowMic.ready = false
+        let probe = Realtime(audio: slowMic)
+        probe.testMicrophone()
+        try await until { slowMic.input != nil }
+        try check(probe.phase == .connecting)
+        slowMic.input?(Data([0, 0]))
+        try check(probe.phase == .testing)
+        probe.stop()
+        let failedInput = GeneratedVoice()
+        failedInput.startError = NSError(domain: NSOSStatusErrorDomain, code: -10875)
+        let failedSession = Realtime(audio: failedInput)
+        var audioError = ""
+        failedSession.onFailure = { audioError = $0 }
+        failedSession.testMicrophone()
+        try await until { !audioError.isEmpty }
+        try check(audioError.contains("-10875") && audioError.contains("audio"))
         // EarPods input rate, quiet spoken signal followed by absolute silence.
         let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
         let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4410)!
@@ -28,7 +45,8 @@ extension Checks {
         try check(try BrowserTabs.index("swift", in: ["Google", "Swift.org"]) == 1)
         try rejects { _ = try BrowserTabs.index("swift", in: ["Swift 1", "Swift 2"]) }
         try rejects { _ = try BrowserTabs.index("private", in: ["Swift"]) }
-        let w = Realtime(audio: GeneratedVoice())
+        let device = GeneratedVoice()
+        let w = Realtime(audio: device)
         let controller = Controller()
         var sent = [Action]()
         let target = Target(pid: 9, name: "Browser")
@@ -62,6 +80,49 @@ extension Checks {
             ]
             try event("response.done", ["response": response])
         }
+        controller.speak = { _ in }
+        try turn("launch-local", "Open calculator")
+        try check(w.expected == nil)
+        try await until { sent.count == 1 && !controller.busy }
+        try check(controller.launchReview == nil && sent.removeFirst() == .launch("Calculator"))
+        try turn("polite", "Could you open the calculator?")
+        try check(w.expected == nil)
+        try await until { sent.count == 1 && !controller.busy }
+        try check(controller.launchReview == nil && sent.removeFirst() == .launch("Calculator"))
+        try check(AppControl.launchName("Could you open the calculator app?") == "Calculator")
+        try check(AppControl.launchName("Do not open the calculator.") == nil)
+        try check(AppControl.launchName("Open the calculator and then Mail") == nil)
+        var opened = 0
+        controller.openBrowser = { url, app in
+            try check(url == nil && app == nil)
+            opened += 1
+            controller.interrupted()
+            return target
+        }
+        try turn("open-default", "Open the browser.")
+        try check(w.expected == nil)
+        try await until { opened == 1 && !controller.busy }
+        try check(w.lines.last?.text == "Opened Browser")
+        // A broken speaker must never end this microphone session.
+        device.playError = NSError(domain: NSOSStatusErrorDomain, code: -10875)
+        try turn("speaker", "Tell me about the piano")
+        let delta: JSON = [
+            "item_id": "reply", "response_id": "speaker", "delta": blank.base64EncodedString(),
+        ]
+        try event("response.output_audio.delta", delta)
+        try event("response.output_audio.delta", delta)
+        try event(
+            "response.output_audio_transcript.done",
+            ["response_id": "speaker", "item_id": "reply", "transcript": "Piano"])
+        try finish("speaker", count: 0)
+        try check(
+            w.phase == .listening && w.lines.last?.text == "Piano" && device.attempts == 1
+                && w.playbackUnavailable)
+        device.suppressMicrophone = true
+        try turn("echo", "Tell me about the piano")
+        try finish("echo", count: 0)
+        try check(w.phase == .speaking)
+        device.suppressMicrophone = false
         try turn("a")
         try finish("a")
         try finish("a")
@@ -270,11 +331,20 @@ extension Checks {
     var output = 0
     var silence: Task<Void, Never>?
     var player: MacVoiceAudio?
+    var playError: Error?
+    var attempts = 0
+    var ready = true
+    var suppressMicrophone = false
+    var startError: Error?
     func start(_ input: @escaping (Data) -> Void) async throws {
+        if let startError { throw startError }
         try player?.startSilentPlayback()
         self.input = input
+        if ready { input(Data([0, 0])) }
     }
     func play(_ pcm: Data, drained: @escaping () -> Void) throws {
+        attempts += 1
+        if let playError { throw playError }
         let buffer = try MacVoiceAudio.playbackBuffer(
             pcm, format: AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!)
         output += Int(buffer.frameLength)
@@ -387,11 +457,12 @@ extension Checks {
         let before = sound.output
         state.approveBrowser(state.operation)
         try await waitFor { w.phase == .listening && sound.output > before }
-        try check(drafts == 1)
+        try check(drafts == 1 && !w.playbackUnavailable)
         print("Correct draft reviewed once, received spoken result")
-        let previous = sound.output
-        try await sound.say("Open Calculator")
-        try await waitFor { launches == 1 && sound.output > previous && w.phase == .listening }
+        var launchReply = ""
+        state.speak = { launchReply = $0 }
+        try await sound.say("Could you open the calculator?")
+        try await waitFor { launches == 1 && launchReply == "Opened Calculator" && w.phase == .listening }
         guard visible else { throw Failure("Could not verify Calculator activation: " + state.status) }
         state.stop()
         try check(sound.input == nil && w.lines.isEmpty && !state.micOn)

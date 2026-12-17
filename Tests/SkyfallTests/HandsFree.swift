@@ -6,13 +6,70 @@ import AppKit
 
 extension Checks {
     static func handsFree() async throws {
-        for phrase in ["Insert one plus one.", "type 1+1.", "1 + 1"] {
+        let launcher = Fixture()
+        let launchState = Controller(planner: launcher)
+        launchState.front = { nil }
+        var launches = [Action]()
+        launchState.perform = { action, _, _, done in
+            launches.append(action)
+            done(nil)
+        }
+        launchState.useTerra = true
+        launcher.response = #"{"action":"launch","name":"Calculator"}"#
+        launchState.offer("Open calculator", target: nil)
+        try await until { !launchState.planning }
+        try check(launchState.launchReview == nil && launches == [.launch("Calculator")])
+        launchState.stop()
+        let calendar = Target(pid: 42, name: "Calendar")
+        launchState.front = { calendar }
+        launchState.isSystemApp = { _ in true }
+        launchState.currentWindow = { Window(target: $0, number: 7, bounds: .zero) }
+        var closed = 0
+        launchState.closeWindow = { window in
+            try check(window.number == 7 && window.target == calendar)
+            closed += 1
+        }
+        launchState.input = "Type 1+1 in Calculator please."
+        launchState.submit()
+        try await until { !launchState.busy }
+        try check(launches.count == 1 && launchState.status.contains("Bring Calculator"))
+        launchState.input = "Close Apple Calendar."
+        launchState.submit()
+        try await until { !launchState.busy }
+        try check(closed == 1)
+        launchState.input = "Close Mail"
+        launchState.submit()
+        try await until { !launchState.busy }
+        try check(closed == 1)
+        launchState.input = "Close Calendar"
+        launchState.submit()
+        launchState.stop()
+        await Task.yield()
+        try check(closed == 1)
+        launchState.isSystemApp = { _ in false }
+        launchState.focused = { _ in AXUIElementCreateApplication(getpid()) }
+        launchState.input = "Close Calendar"
+        launchState.submit()
+        try await until { launchState.submission != nil || closed > 1 }
+        try check(closed == 1 && launchState.submission != nil)
+        launchState.stop()
+        launchState.offer("Help me with my sums", target: calendar)
+        try await until { !launchState.planning }
+        try check(launchState.launchReview != nil && launches.count == 1)
+        launchState.stop()
+        for phrase in [
+            "Insert one plus one.", "type 1+1.", "1 + 1", "Put 1+1 into calculator",
+            "Could you put one plus one in the Calculator app?",
+        ] {
             try check(CalculatorInput.parse(phrase) == .expression("1+1", evaluate: false))
         }
         for phrase in ["calculate 1 + 1", "Add one and one", "Enter 1+1 and press equals"] {
             try check(CalculatorInput.parse(phrase) == .expression("1+1", evaluate: true))
         }
-        for phrase in ["Do not insert one plus one.", "Insert 1+1 and quit", "1+1=", "What is 1+1?"] {
+        for phrase in [
+            "Do not insert one plus one.", "Insert 1+1 and quit", "1+1=", "What is 1+1?",
+            "Put 1+1 into Slack", "Do not put 1+1 into Calculator",
+        ] {
             try check(CalculatorInput.parse(phrase) == nil)
         }
         try check(CalculatorInput.Display.normalize("\u{200e}1\u{200e}×\u{200e}2") == "1*2")
@@ -196,9 +253,9 @@ extension Checks {
                 }
             }
             try await speak("Insert one plus one.")
-            try await wait { deliveries == 1 && !controller.calculating }
+            try await wait { deliveries == 1 && !controller.runningLocal }
             try await speak("Equals.")
-            try await wait { deliveries == 2 && !controller.calculating }
+            try await wait { deliveries == 2 && !controller.runningLocal }
             try check(controller.status == "Calculator shows 2.")
             app = Target(pid: 12346, name: "Browser")
             if !cloud { controller.interrupted() }

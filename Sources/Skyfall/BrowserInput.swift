@@ -8,6 +8,28 @@ enum BrowserInput {
         NSRunningApplication(processIdentifier: target.pid)?.bundleIdentifier == "com.google.Chrome"
     }
 
+    static func electron(_ target: Target) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: target.pid)?.bundleURL else { return false }
+        return FileManager.default.fileExists(
+            atPath:
+                app.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+    }
+
+    /// Electron may not publish a focused control until an assistive client asks.
+    /// This is per application. It cannot grant macOS privacy permissions.
+    @MainActor static func prepareEditor(_ target: Target) throws -> Bool {
+        guard electron(target) else { return false }
+        guard AXIsProcessTrusted() else { throw Desktop.accessRequired }
+        guard Target.front == target, !IsSecureEventInputEnabled() else { throw Window.changed }
+        let app = AXUIElementCreateApplication(target.pid)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        let key = "AXManualAccessibility"
+        if Desktop.attribute(app, key) as? Bool != true {
+            _ = AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanTrue)
+        }
+        return true
+    }
+
     static func pageKey(up: Bool) -> Int { up ? kVK_PageUp : kVK_PageDown }
 
     static func explicitInsertion(_ text: String, in words: String) -> Bool {
@@ -92,7 +114,7 @@ enum BrowserInput {
     ) async throws {
         guard Commands.safe(text), text.allSatisfy({ $0.utf16.count <= 20 }),
             let final = expectedValue(before: initial.value, range: initial.range, text: text)
-        else { throw Failure("Click an editable field in Chrome first.") }
+        else { throw Failure("Focus a writable text field first.") }
         guard final != initial.value else { throw Failure("That text is already selected. Nothing changed.") }
         var prefix = ""
         var previous = initial
@@ -120,7 +142,7 @@ enum BrowserInput {
                 }
             }
             guard applied else {
-                throw Failure("Chrome didn’t confirm the edit. Check the field before trying again.")
+                throw Failure("The editor didn’t confirm the edit. Check the field before trying again.")
             }
         }
     }
@@ -131,7 +153,7 @@ enum BrowserInput {
     ) throws {
         guard let binding, binding.current(), binding.window == (try Window.current(target)),
             let before = fieldValue(field)
-        else { throw Failure("Click an editable search or text field in Chrome first.") }
+        else { throw Failure("Focus a writable search or text field first.") }
         let initial = Edit(value: before, range: selection(field))
         Task { @MainActor in
             do {

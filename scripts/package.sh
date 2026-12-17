@@ -10,7 +10,7 @@ mkdir -p "$app/Contents/MacOS" dist
 cp Resources/Info.plist "$app/Contents/"
 mkdir -p "$app/Contents/Resources"
 cp Sources/Skyfall/Orb.html "$app/Contents/Resources/"
-xcrun lipo -create ".build/Skyfall.app/$exe" .build/Skyfall-other -output "$app/$exe"
+xcrun lipo -create ".build/check/Skyfall.app/$exe" .build/Skyfall-other -output "$app/$exe"
 codesign --force --sign - --identifier org.skyfall.widget "$app"
 archive=Skyfall-macOS-universal.zip
 ditto -c -k --keepParent --norsrc "$app" "$stage/$archive"

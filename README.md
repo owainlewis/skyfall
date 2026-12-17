@@ -1,6 +1,6 @@
 # Skyfall
 
-**Control your Mac by voice.** Say “Open browser”, “Go to YouTube” and “Search for Claude videos” in one continuous session. Use GPT Realtime for an interruptible spoken conversation or choose on-device dictation. Terra handles approved screen requests.
+**Control your Mac by voice.** Say “Open browser”, “Go to YouTube” and “Search for Claude videos” in one continuous session. Use GPT Realtime for spoken conversation or choose on-device dictation. Terra handles approved screen requests.
 
 [![CI](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml/badge.svg)](https://github.com/owainlewis/skyfall/actions/workflows/ci.yml)
 [![Nightly](https://github.com/owainlewis/skyfall/actions/workflows/nightly.yml/badge.svg)](https://github.com/owainlewis/skyfall/releases)
@@ -86,6 +86,8 @@ make run
 
 This builds and verifies `.build/Skyfall.app`, opens it and prints its full path and process ID. It reuses an up-to-date process at that path. Hover over the Skyfall title to check the path and ID.
 
+Once permissions work, use **`make reopen`** from the same checkout to open that exact bundle without rebuilding. `make check` and `make package` build a separate copy under `.build/check`. Only use `make run` or `make build` to update the development app when you are ready to check permissions again.
+
 ## Uninstall
 
 Quit Skyfall and move the installed app to the Trash, or give your agent this prompt.
@@ -135,11 +137,13 @@ Use public, non-sensitive tasks. Codex can see page content and your requests ca
 
 Put a single `OPENAI_API_KEY=...` entry in a private file at `~/Library/Application Support/Skyfall/.env`. A checkout built with `make run` also reads the project root’s ignored `.env` first. Restrict the file to your user with mode 600. Never include it in a release. The [Realtime API](https://developers.openai.com/api/docs/guides/realtime-websocket) uses separate API credentials from Codex.
 
-With a key installed, click **Start voice** or the orb. Wait for **Listening** and say “Open Calculator”. Try “Tell me about the piano”, interrupt mid-answer and ask “How many keys does it have?” Open the speech bubble for the last 30 transcript entries. **Mute** closes the connection and clears the session. The first cloud session requires a click. The mic shortcut works thereafter.
+With a key installed, click **Start voice** or the orb. Wait for **Listening** and say “Open Calculator”. Try “Tell me about the piano”. Wait for **Listening** and ask “How many keys does it have?” Open the speech bubble for the last 30 transcript entries. **Mute** closes the connection and clears the session. The first cloud session requires a click. The mic shortcut works thereafter.
 
 Skyfall streams audio continuously to OpenAI while connected, including nearby voices. Keep private conversations out of earshot. The app sends tool results back for spoken confirmation. The model can ask for a screen observation, which always requires separate permission. Recognized commands and validated arithmetic in Apple Calculator can run directly. For navigation, the proposed action must match the original request, including scroll direction or the named tab. With Realtime, literal dictation into a verified empty Google search box in Chrome can also run directly. General text insertion, Enter, tab closure and calendar drafts require review. The model can mishear you. Check the target before approving.
 
-If the meter stays flat, choose **… → Microphone** and select an input for Skyfall. This does not change the Mac’s system default. **… → Test microphone locally** listens for 10 seconds, shows a processed peak and stops. It opens no network connection and saves no audio. If prompted, allow microphone access before speaking. Try the built-in microphone if a headset drops out. External and non-default inputs use direct capture. Use headphones to avoid speaker feedback.
+If the meter stays flat, choose **… → Microphone** and select an input for Skyfall. This does not change the Mac’s system default. **… → Test microphone locally** listens for 10 seconds, shows a processed peak and stops. It opens no network connection and saves no audio. If prompted, allow microphone access before speaking. Try the built-in microphone if a headset drops out. All inputs use direct capture. The built-in microphone pauses uploads during spoken replies to reduce echo. Use headphones with external mics. If speaker playback fails, look for the reply in the panel. You can keep using the microphone.
+
+“Open Calculator” runs directly when the name matches the installed app. “Close Apple Calendar” closes the front Calendar window when it is unedited. Bring it to the front first. Closing other apps’ windows requires review, except for Calculator. Skyfall never force quits an app. In Slack, focus the message box before dictating. Skyfall waits briefly for the editor to become accessible. Insertion and sending are separate actions.
 
 ### Try the same session with text
 
@@ -147,7 +151,7 @@ Type **Open Google Chrome** into **Message GPT Realtime** and press Return. The 
 
 To test Chrome field input, send **Go to google.com**, wait for the empty Search box to have focus, then send **Type swift programming in the Google search bar**. Check that the words appear without submitting. Skyfall checks the field value locally. If the field is already populated, the origin or label is unclear, or the wording differs, expect review. For search results in one turn, use **Search Google for swift programming**. Chrome scrolling uses Page Down and Page Up. A page can intercept those keys, so check for visible movement. If a text field or suggestions are focused, click the page first.
 
-For Calculator, send **Open Calculator**, then **Insert 1+1**, then **Equals**. Or try **Calculate one plus one** in a single turn. With Apple Calculator in front, Skyfall sends short numeric expressions via the keypad, presses Calculator’s own Equals button when requested and reads the display before reporting the result. This requires Accessibility and the basic English keypad. Start at zero or a previous result. Clear unfinished input before starting another expression. No arbitrary keyboard sequences or clipboard contents are sent. **End chat** drops the conversation. **Quit** closes the app.
+For Calculator, send **Open Calculator**, then **Put 1+1 into Calculator**, then **Equals**. Or try **Calculate one plus one** in a single turn. With Apple Calculator in front, Skyfall sends short numeric expressions via the keypad, presses Calculator’s own Equals button when requested and reads the display before reporting the result. This requires Accessibility and the basic English keypad. Start at zero or a previous result. Clear unfinished input before starting another expression. No arbitrary keyboard sequences or clipboard contents are sent. **End chat** drops the conversation. **Quit** closes the app.
 
 Use the **…** menu to switch to on-device dictation. With no key, the on-device controls appear automatically.
 
