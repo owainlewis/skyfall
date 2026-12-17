@@ -6,7 +6,7 @@
 [![Nightly](https://github.com/owainlewis/skyfall/actions/workflows/nightly.yml/badge.svg)](https://github.com/owainlewis/skyfall/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-6558dd)](LICENSE)
 
-[Download nightly builds](https://github.com/owainlewis/skyfall/releases) · [Build from source](#install) · [How it works](ARCHITECTURE.md) · [Demo checklist](docs/demo.md) · [Contribute](CONTRIBUTING.md)
+[Install with an agent](#install) · [Build from source](#build-from-source) · [Nightly builds](#download-a-nightly-build) · [Uninstall](#uninstall) · [How it works](ARCHITECTURE.md) · [Demo checklist](docs/demo.md) · [Contribute](CONTRIBUTING.md)
 
 Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://openai.com/index/meet-skydive/) for macOS 14 and later. The menu bar app is written in Swift with no third-party package dependencies.
 
@@ -20,6 +20,90 @@ Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://o
 | Find and click a control or ask about a window | GPT-6.1 Terra through Codex | Your request, one approved window image and any relevant chat or step context |
 
 The screen planner is optional. Try your first command without a Codex account, an API key or a separate model download.
+
+## Install
+
+Paste this into a coding agent that can work on your Mac. It prefers a local build to avoid download warnings. For manual setup, [build from source](#build-from-source) or [download a nightly](#download-a-nightly-build).
+
+```text
+Install Skyfall from https://github.com/owainlewis/skyfall for my Mac account.
+Check for macOS 14 or later and an existing or running Skyfall first. Reuse a
+working copy. If there are multiple copies or one needs replacing, show me
+the paths and ask before changing anything. If reusing a copy, skip the
+installation steps and report its path and how to reopen it.
+
+For a new install, build main in a fresh temporary checkout with make build
+using Xcode 26 or matching Command Line Tools. If those tools are missing,
+use the newest published nightly from that repo. Download
+Skyfall-macOS-universal.zip and SHA256SUMS from the same release to an
+empty folder. Run shasum -a 256 -c SHA256SUMS there. Only extract the ZIP
+if the command succeeds and prints "Skyfall-macOS-universal.zip: OK".
+
+Verify the app with codesign --verify --strict --all-architectures and check
+the bundle ID is org.skyfall.widget. Stop on any failed check. Create
+~/Applications if missing. Copy only the built .build/Skyfall.app or the
+extracted Skyfall.app there without overwriting anything. Open that exact
+copy, verify the running path and panel, and give me the commit or release
+tag and the command to reopen it. Leave the mic off. Don't read secrets, change
+privacy settings or bypass Gatekeeper. Explain any manual step I need.
+```
+
+**First check** · Leave the mic off. If the field says **Message GPT Realtime**, choose **… → Use on-device dictation** to keep the test local. Type **Open Calculator** and press Return. This tests launching an app without any privacy grants.
+
+To test control on builds with Calculator support, grant [Accessibility](#permissions) to the running copy, then try **Calculate one plus one** with Calculator in front. Check that its display reads **2**.
+
+### Build from source
+
+Use Xcode 26 or the corresponding Apple Command Line Tools for the newest speech engine. Run the following in Terminal.
+
+```sh
+git clone https://github.com/owainlewis/skyfall.git
+cd skyfall
+make build
+```
+
+For a new install, create the **Applications** folder in your home folder if needed. Run `open .build` to reveal the build folder in Finder. Copy **Skyfall.app** to **~/Applications**. If you already have a working copy, keep it until you want to update.
+
+### Download a nightly build
+
+The [nightly workflow](.github/workflows/nightly.yml) is scheduled for 03:17 UTC. It runs the Mac checks on `main` and publishes a dated prerelease for Apple silicon and Intel. Unmerged pull requests are excluded. Builds can repeat the same commit. Check the commit in the release notes before updating.
+
+Download **Skyfall-macOS-universal.zip** and **SHA256SUMS** from the same [nightly release](https://github.com/owainlewis/skyfall/releases) into an empty folder. Open Terminal there and run `shasum -a 256 -c SHA256SUMS`. Continue only if you see `Skyfall-macOS-universal.zip: OK`. Extract the ZIP and move **Skyfall.app** to **~/Applications**. If macOS blocks it, [build from source](#build-from-source). Leave Gatekeeper enabled.
+
+## Run
+
+Open the installed copy from Finder or run
+
+```sh
+open "$HOME/Applications/Skyfall.app"
+```
+
+**Developing Skyfall?** Finish any active session first. The following command quits Skyfall copies running from other paths, including the installed app. Run it from your checkout.
+
+```sh
+make run
+```
+
+This builds and verifies `.build/Skyfall.app`, opens it and prints its full path and process ID. It reuses an up-to-date process at that path. Hover over the Skyfall title to check the path and ID.
+
+## Uninstall
+
+Quit Skyfall and move the installed app to the Trash, or give your agent this prompt.
+
+```text
+Uninstall Skyfall from my Mac. Locate the running and installed copies.
+Verify the bundle ID org.skyfall.widget and show me the path. If the target
+is ambiguous, or it's a development build, ask me which copy to remove.
+Quit only that copy normally. Once it has stopped, move only that verified
+Skyfall.app to the Trash. Do not empty the Trash. Verify it's gone from
+the install path and report any other copies.
+
+Keep my source checkouts, operations repo, preferences, .env files and
+Keychain entries intact. Don't read credentials or reset macOS permissions.
+Tell me what remains and how to remove it separately if I choose.
+```
+
+For optional cleanup, use **Remove** in briefing settings before quitting to forget saved service keys. Revoke tokens at the provider if needed. The installed app’s Realtime key file lives at `~/Library/Application Support/Skyfall/.env` if you created it. You can withdraw [permissions](#permissions) in System Settings.
 
 ## Morning briefing
 
@@ -85,34 +169,6 @@ While muted, type a command and press Return. Opening an app or visiting a websi
 
 On a Mac keyboard, **Control** is marked **⌃** or **ctrl**, and **Option** is marked **⌥** or **alt**. If another app uses the shortcut, use the mic button.
 
-## Install
-
-### Build from source
-
-Use Xcode 26 or the corresponding Apple Command Line Tools for the newest speech engine. Run the following in Terminal.
-
-```sh
-git clone https://github.com/owainlewis/skyfall.git
-cd skyfall
-make build
-```
-
-### Download a nightly build
-
-Choose the most recent [GitHub prerelease](https://github.com/owainlewis/skyfall/releases). Download **Skyfall-macOS-universal.zip** and **SHA256SUMS** from the same build into one folder. Open Terminal there and run `shasum -a 256 -c SHA256SUMS`. Expect `Skyfall-macOS-universal.zip: OK`.
-
-Extract the archive and move **Skyfall.app** to Applications. The universal build contains Apple silicon and Intel executables. Nightlies are experimental and ad hoc signed. They lack Apple notarization, so macOS may block the download. In that case, build from source. Replacing the app can require granting permissions again.
-
-## Run
-
-From your checkout, run
-
-```sh
-make run
-```
-
-This builds and verifies `.build/Skyfall.app`, closes outdated Skyfall processes, then opens this copy and prints its full path and process ID. It reuses an up-to-date process. Hover over the Skyfall title to check the path and ID.
-
 ## Troubleshooting
 
 | Symptom | Try this |
@@ -157,6 +213,10 @@ Realtime reads its approval prompts aloud. In Mac dictation, turn on spoken answ
 Only a fresh, final reply can approve the pending action. Other wording cancels. **Stop** or **Mute** during review ends the voice session. Text-only sessions keep buttons and keyboard shortcuts. Skyfall cannot identify who is speaking. Use headphones in a private space and mute before playing other voices. macOS permission dialogs, Codex chat approvals and saving a Calendar draft remain outside Skyfall’s voice controls.
 
 ## Permissions
+
+**Why does macOS ask again?** Local builds and nightlies use [ad hoc signing](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). The signature identifies a particular build. macOS may treat a changed executable as a different app even when its name and location stay the same. Keep one working copy and reopen it without rebuilding.
+
+**Why might a download be blocked?** The checksum checks the download against the release. Skyfall does not yet use [Developer ID signing and Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution). Those help macOS verify the publisher and check downloaded software. You still decide which privacy permissions to grant.
 
 Grant only the features you need in **System Settings → Privacy & Security**. Launching an installed app by name needs none of these permissions.
 
