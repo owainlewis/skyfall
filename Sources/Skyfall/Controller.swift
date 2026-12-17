@@ -67,6 +67,7 @@ final class Controller: ObservableObject {
     }
     @Published private(set) var openingBrowser = false
 
+    @Published private(set) var browserSession: LiveBrowser?
     @Published private(set) var desktop: ComputerUse?
     @Published var briefSettings = false
     @Published var brief: MorningBrief?
@@ -207,7 +208,7 @@ final class Controller: ObservableObject {
     }
 
     func runBrief() {
-        guard !briefing, desktop == nil, !briefSettings else { return }
+        guard !briefing, desktop == nil, browserSession == nil, !briefSettings else { return }
         resetOperation()
         input = ""
         brief = nil
@@ -227,6 +228,12 @@ final class Controller: ObservableObject {
         }
     }
 
+    func liveBrowser() {
+        stop()
+        input = ""
+        browserSession = LiveBrowser()
+    }
+
     func pairDesktop() {
         stop()
         input = ""
@@ -236,6 +243,8 @@ final class Controller: ObservableObject {
     func stop() {
         brief = nil
         briefSettings = false
+        browserSession?.stop()
+        browserSession = nil
         desktop?.stop()
         desktop = nil
         micOn = false
@@ -308,13 +317,25 @@ final class Controller: ObservableObject {
         if listening { listening = false }
     }
 
+    func emergencyStop() {
+        if let browserSession, browserSession.ready {
+            browserSession.halt()
+        } else {
+            stop()
+        }
+    }
+
     func hide() {
-        stop()
+        emergencyStop()
         hidePanel()
     }
 
     func voice() {
         guard !briefSettings else { return }
+        if let browserSession {
+            browserSession.voiceShortcut()
+            return
+        }
         if let desktop {
             if desktop.voice != nil { desktop.toggleVoice() }
             return

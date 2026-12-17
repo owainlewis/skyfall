@@ -63,7 +63,7 @@ struct ComputerUseShelf: View {
     }
 }
 
-private struct DesktopVoiceStatus: View {
+struct DesktopVoiceStatus: View {
     @ObservedObject var voice: Realtime
     var body: some View {
         Text(voice.silent ? "No signal" : voice.phase.rawValue).foregroundStyle(.secondary)

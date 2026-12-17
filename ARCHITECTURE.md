@@ -13,6 +13,12 @@ Skyfall is a voice agent with a native macOS control panel. Realtime can propose
 
 Skyfall ships no model weights, installs no inference server and offers no third-party endpoint. The Apple speech recognizer is the only on-device inference. If its language assets are missing, typed commands still work.
 
+## Live browser
+
+[LiveBrowser](Sources/Skyfall/LiveBrowser.swift) owns a separate, explicitly shared WebKit session. Committed Realtime transcripts and typed requests enter the same function. Realtime runs with tools disabled. [BrowserPage](Sources/Skyfall/BrowserPage.swift) samples the visible page continuously into one replaceable frame. During a turn the selected frame remains pinned for validation. A visual request sends one image to Terra. [BrowserPlan](Sources/Skyfall/BrowserPlan.swift) accepts an answer, a visible article link or a bounded list of drawing shapes. The host validates intent, rechecks the page and performs one effect. A native Stop cancels outstanding work and mutes while keeping the drawing available. Closing releases the browser and image.
+
+See [the sequence diagram, measurements and provider comparison](docs/live-browser.md) for the distinction between continuous local capture and live model inference.
+
 ## Operations briefing
 
 A shortcut in [Controller.swift](Sources/Skyfall/Controller.swift) runs before normal text and voice routing in the main panel. Realtime waits for both a committed item and its final transcript, in either order. A match consumes that item locally and requests deletion from the Realtime conversation. Only other items create normal model responses. In voice mode, local speech synthesis reads the summary and Skyfall pauses microphone uploads during playback. The Realtime provider still receives the trigger audio. The app never adds business results to model history. Opening settings stops the session.
@@ -170,7 +176,7 @@ An unfamiliar typed command offers explicit text or visual sharing. Voice sessio
 5. **Review and recheck.** Show the exact insertion or the marked point. Review lasts 30 seconds. On approval, a second local capture must match the original window, focus and SHA-256 of the dimensions and packed sRGB pixels within six seconds. The same pixels back the preview and upload. Only shared images are PNG encoded, off the main actor. A click also needs a matching Accessibility hit and the approved window must be topmost at that point. The OS can still change between the final check and delivery. A blinking caret or animation can invalidate a legitimate review.
 6. **Continue only by choice.** Approve once ends after dispatch. If the user also authorized another observation, wait 450 ms, verify the same window and compare the new image with the previous SHA-256 digest. Unchanged pixels stop the sequence. The next proposal requires its own approval. Four actions is the maximum.
 
-Skyfall keeps no screenshot files, transcript journal or background screen stream. The current review holds one image in memory. Codex and OpenAI have their own account and retention settings. Stop cannot retract a request or input already delivered.
+The ordinary desktop planner keeps no screenshot files, transcript journal or background screen stream. The current review holds one image in memory. Codex and OpenAI have their own account and retention settings. Stop cannot retract a request or input already delivered.
 
 ## Build and checks
 

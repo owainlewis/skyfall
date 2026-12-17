@@ -161,7 +161,8 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
                     case 1: delegate.toggle()
                     case 2:
                         delegate.show()
-                        if delegate.state.desktop == nil && delegate.state.realtimeEnabled
+                        if delegate.state.browserSession == nil && delegate.state.desktop == nil
+                            && delegate.state.realtimeEnabled
                             && !delegate.state.micOn
                             && !UserDefaults.standard.bool(forKey: "startedCloudVoice")
                         {
@@ -169,7 +170,7 @@ final class WidgetDelegate: NSObject, NSApplicationDelegate {
                         } else {
                             delegate.state.voice()
                         }
-                    case 3: delegate.state.stop()
+                    case 3: delegate.state.emergencyStop()
                     default: break
                     }
                 }
@@ -203,6 +204,8 @@ struct Widget: View {
         VStack(alignment: .leading, spacing: 12) {
             if state.briefSettings {
                 BriefSettings(state: state)
+            } else if let browser = state.browserSession {
+                LiveBrowserShelf(session: browser, close: state.stop)
             } else if let desktop = state.desktop {
                 ComputerUseShelf(session: desktop, close: state.stop)
             } else if state.realtimeEnabled {
@@ -301,7 +304,8 @@ struct Widget: View {
                 }
             }
             if let brief = state.brief { BriefCard(brief: brief, state: state) }
-            if state.desktop == nil && !state.briefSettings && !state.micOn && !state.busy
+            if state.browserSession == nil && state.desktop == nil && !state.briefSettings && !state.micOn
+                && !state.busy
                 && state.live == nil
             {
                 HStack {
@@ -312,10 +316,16 @@ struct Widget: View {
                         Image(systemName: "gearshape")
                     }.help("Briefing settings").accessibilityLabel("Briefing settings")
                     Spacer()
-                    Button("Chrome with Codex") { state.pairDesktop() }
+                    Menu {
+                        Button("Chrome with Codex") { state.pairDesktop() }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Other browsers")
+                    Button("Live browser") { state.liveBrowser() }.buttonStyle(.borderedProminent)
                 }.controlSize(.small)
             }
-            if state.desktop == nil && !state.briefSettings && state.brief == nil && state.needsAccessibility
+            if state.browserSession == nil && state.desktop == nil && !state.briefSettings
+                && state.brief == nil && state.needsAccessibility
                 && (!state.busy || state.recording)
             {
                 HStack {
@@ -336,7 +346,9 @@ struct Widget: View {
                     }.help("Drag this copy of Skyfall into the Accessibility list.")
                 }.controlSize(.small)
             }
-            if state.desktop != nil || state.realtimeEnabled || state.briefSettings {
+            if state.browserSession != nil || state.desktop != nil || state.realtimeEnabled
+                || state.briefSettings
+            {
                 EmptyView()
             } else if state.useTerra {
                 Text("While unmuted, unfamiliar speech and recent app context go to OpenAI.").font(.caption)
@@ -428,6 +440,6 @@ struct Widget: View {
             typing = true
         }
         .onChange(of: state.focus) { typing = true }
-        .onExitCommand { state.stop() }
+        .onExitCommand { state.emergencyStop() }
     }
 }

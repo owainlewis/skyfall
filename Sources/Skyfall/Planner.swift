@@ -7,8 +7,10 @@ struct PlanRequest {
     let png: Data?
     let zone = TimeZone.current
     private let now = Date()
+    var browser = false
     var rules: String {
-        png == nil
+        if browser { return BrowserPlan.rules }
+        return png == nil
             ? Self.commandRules + "\nCurrent local time: " + CalendarDraft.localTime(now, in: zone)
             : Self.rules
     }

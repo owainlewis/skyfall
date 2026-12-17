@@ -16,6 +16,14 @@ import SwiftUI
             }
         }
         @MainActor static func run() async throws {
+            if CommandLine.arguments.contains("browser-voice") {
+                try await Checks.browserVoice()
+                return
+            }
+            if CommandLine.arguments.contains("browser-surface") {
+                try await Checks.browserSurface()
+                return
+            }
             if CommandLine.arguments.contains("brief-linear") {
                 let rules = try BriefRules.load()
                 let brief = try await BriefClients(connectedLinear: ConnectedLinear.read).run(
@@ -138,6 +146,8 @@ import SwiftUI
     }
 
     static func offline() async throws {
+        try await liveBrowserChecks()
+        try await browserLifecycle()
         try await computerUseChecks()
         try await briefingChecks()
         let browser = "Open a new browser tab and go to google.com."

@@ -6,6 +6,8 @@
 
 Speak or type a request without leaving the app you are using. Common commands start locally. For a request like “find the button that shows the inspector”, Skyfall can see the active app, identify a target and offer the click. The person can stop at any point. The first release optimizes time to useful action and confidence about where the action lands.
 
+**17 December update.** [Live browser](live-browser.md) adds continuous local observation for one explicitly shared WebKit window. It confines browser actions to JS Paint and Wikipedia. Desktop visual review and Chrome pairing stay separate. This mode lets us measure speech, inference, drawing and verification without a Mac Accessibility grant.
+
 ## Evidence and tradeoffs
 
 [OpenAI's launch](https://openai.com/index/meet-skydive/) describes continuous desktop video and streamed audio tokens, custom inference, and an interruptible overlay. Its 17× and 26× results measure a new visual cue to a click. OSWorld task duration fell from about eleven minutes to two. These are vendor results for different measures. Neither is a speech latency target. The [Mac guide](https://help.openai.com/en/articles/20001745-using-skydive-on-your-mac) distinguishes pausing through pointer movement from a full stop. The [system card](https://deploymentsafety.openai.com/gpt-6-1-terra/introducing-skydive) and [hands-on report](https://www.axios.com/2026/12/15/openai-skydive-review-future-computing) motivate visible, supervised execution. [Launch demo](https://www.youtube.com/watch?v=suIHOhNhgao).

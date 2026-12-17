@@ -18,6 +18,7 @@ Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://o
 | Visit a site or search | Your default browser | Website name or search terms go to the site through your browser |
 | Ask a question or interpret unfamiliar phrasing | GPT-6.1 Terra through Codex | The request after you choose **Ask Terra**, or automatically with **Terra AI** enabled, including the app name and recent context in chat |
 | Find and click a control or ask about a window | GPT-6.1 Terra through Codex | Your request, one approved window image and any relevant chat or step context |
+| Draw or read a page in **Live browser** | An isolated WebKit window and Codex Terra | The site sees normal web traffic. Visual turns send your words and the latest view of this window to OpenAI. Voice also streams audio to OpenAI. |
 
 The screen planner is optional. Try your first command without a Codex account, an API key or a separate model download.
 
@@ -120,11 +121,24 @@ The panel links to one piece to finish, the top assigned commitment and yesterda
 
 Skyfall reads the heading, numbered **Priorities** and EU dashboard link in `context/business.md` and the **Every morning** section of `.agents/skills/daily-plan/SKILL.md`. This first workflow supports specific rules for content, YouTube, Linear blockers and the opt-in funnel. It does not execute arbitrary Markdown or write a weekly plan. To add trigger phrases or limit the reads, copy [the optional workflow](docs/morning.md) to `workflows/morning.md` in your operations repo. Keep the headings, use one phrase per bullet and number the selected steps from 1. Changes apply on the next run. See [the exact rules](ARCHITECTURE.md#operations-briefing).
 
+## Draw in the live browser
+
+Use a signed-in Codex CLI with [Terra access](#codex-terra). Text works without a Realtime key. For voice, [configure Realtime](#gpt-realtime) and allow microphone access. This route needs neither macOS Accessibility nor Screen Recording.
+
+1. Choose **Live browser** in the idle panel or the Realtime menu. Select **Share JS Paint**. This opens the real [JS Paint](https://jspaint.app/) site in a separate, temporary WebKit window.
+2. Choose **Start voice** and say **“Draw a dog in the browser.”** Or type it into **Ask about this page** and press Return. Keep the editor untouched until the result appears. Allow about half a minute for a detailed drawing.
+3. Ask **“What animal can you see?”** or **“Add a small red heart in the upper right.”** Each request uses the current picture. Wait for each result before starting the next. Replies appear in the panel.
+4. Choose **Save PNG** before **End & close**. Say **“Stop”** or press Control Option Escape to cancel work and mute without losing the canvas. If interrupted during a paste, click outside the selection to commit it or use Edit → Undo before saving.
+
+For reading, choose **Share Wikipedia**, then try **“What is the featured article about?”**, **“Open the featured article”** and **“Scroll down the page.”** The two sites have different controls. Paint accepts artwork, Wikipedia accepts visible article links and scrolling. Both support questions. Existing Chrome tabs and other Mac windows remain outside this session.
+
+Sharing starts local sampling in memory. A visual turn sends one current browser view and your words to OpenAI through Codex. While voice is on, Realtime receives audio for transcription. No continuous desktop upload. End the session to stop sampling. Only use public content. [Architecture, timings and video demo notes](docs/live-browser.md).
+
 ## Chrome with Codex Computer Use (experimental)
 
 Use this when you want the [desktop Computer Use tool](https://learn.chatgpt.com/docs/computer-use) to work inside Chrome. It requires a running Codex desktop chat with Chrome access and permission to run the local Skyfall helper. There’s one setup message per session.
 
-1. Open Skyfall. If you’re already chatting, choose **Mute** or **End chat**. Click **Chrome with Codex**.
+1. Open Skyfall. If you’re already chatting, choose **Mute** or **End chat**. Choose **…** beside Live browser, then **Chrome with Codex**.
 2. Click **Copy setup message**. Paste it into a new Codex desktop chat and send. Keep that chat running. The message contains a short-lived pairing key. Keep it private.
 3. Wait for **Ready** in Skyfall. Type **Go to google.com** and press Return. Wait for the result. Try **Type swift programming into the search box**, **Search for swift programming**, **Scroll down**, then **Close this tab**.
 4. With an OpenAI key, **Start voice** streams microphone audio to Realtime for transcription. Wait between requests. The desktop chat interprets the final words and reports results in the panel. There are no spoken replies in this mode.
@@ -232,7 +246,7 @@ Grant only the features you need in **System Settings → Privacy & Security**. 
 
 **Terra AI** starts off. Skyfall remembers your choice and the speaker setting on this Mac. With it off, unrecognized typed commands offer a one-time **Ask Terra · text only** choice. Unrecognized speech gives a hint and keeps listening. Turn Terra AI on to automatically send unfamiliar requests, including missing app names, to OpenAI. Try “Tell me about the piano” followed by “How many keys does it have?” or “Open VS Code”. Confirm any proposed action. A model answer is informational. The speaker button uses the system voice for replies.
 
-Chat keeps the last four requests and results in memory for the same app, including recent website commands and answers about shared screens. **Mute** clears context. It also expires after two minutes of inactivity. Mute before changing subjects or switching accounts. Skyfall has no live feed of the browser, so name the site when in doubt. For “What can you see?” and “Click the first one”, expect a separate sharing prompt for each new image.
+Chat keeps the last four requests and results in memory for the same app, including recent website commands and answers about shared screens. **Mute** clears context. It also expires after two minutes of inactivity. Mute before changing subjects or switching accounts. Ordinary chat has no live feed of your browser, so name the site when in doubt. For “What can you see?” and “Click the first one”, expect a separate sharing prompt for each new image.
 
 This mode uses on-device transcription, signed-in Codex for reasoning and the Mac voice for replies. You don't need a separate API key for this setup. If an active speech stream drops, Skyfall retries up to three times. Repeat the interrupted command when **Listening** returns.
 
@@ -283,6 +297,8 @@ make test
 | `make brief-linear` | Live read through signed-in Codex with Linear connected and an operations repo. No issue content printed. |
 | `make visual-voice` | Billable Realtime speech and Codex Terra with a generated image, two spoken approvals and a simulated click |
 | `make handsfree-voice` | Generated commands and approval replies through macOS 26 dictation and billable Realtime, with simulated targets and no mic |
+| `make browser-surface` | Opens public JS Paint and Wikipedia. Exercises real paste, cancellation, stale frames and scrolling. No model, mic or personal tabs. |
+| `make browser-voice` | Billable generated speech and Codex requests. Opens fresh JS Paint, draws a dog, saves the generated viewport to `.build/browser-dog.png` and asks a new turn to identify the animal. |
 | `make eval` | Live, billable Realtime text scenarios with simulated Chrome and Calculator, no mic or desktop input |
 | `make realtime` | Billable OpenAI API check with the project .env, quiet generated speech at 44.1 kHz, silent Mac playback, simulated Calendar and a real Calculator launch |
 | `make rehearsal` | macOS 26, generated voice sequence with automatic pauses, simulated targets, signed-in Terra with synthetic prompts and image |
