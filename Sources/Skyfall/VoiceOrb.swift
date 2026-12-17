@@ -72,7 +72,7 @@ struct VoiceShelf: View {
                     Image(systemName: history ? "text.bubble.fill" : "text.bubble")
                 }.help("Conversation transcript").accessibilityLabel("Transcript")
                 Menu {
-                    Button("Live browser…") { state.liveBrowser() }
+                    Button("Browser demos…") { state.liveBrowser() }
                     Menu("Microphone") {
                         Button {
                             state.stop()

@@ -316,20 +316,17 @@ struct Widget: View {
                         Image(systemName: "gearshape")
                     }.help("Briefing settings").accessibilityLabel("Briefing settings")
                     Spacer()
-                    Menu {
-                        Button("Chrome with Codex") { state.pairDesktop() }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }.menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Other browsers")
-                    Button("Live browser") { state.liveBrowser() }.buttonStyle(.borderedProminent)
+                    Button("Chrome") { state.pairDesktop() }.help("Connect a new Chrome tab to Codex")
+                    Button("Browser demos") { state.liveBrowser() }.help(
+                        "Private JS Paint and Wikipedia windows")
                 }.controlSize(.small)
             }
             if state.browserSession == nil && state.desktop == nil && !state.briefSettings
-                && state.brief == nil && state.needsAccessibility
+                && state.brief == nil && state.showAccessHelp
                 && (!state.busy || state.recording)
             {
                 HStack {
-                    Text("Mac control blocked. Allow this copy of Skyfall in Accessibility.").font(.caption)
+                    Text("Allow control of other Mac apps.").font(.caption)
                     Spacer()
                     Button("Open Settings") {
                         state.stop()

@@ -1,6 +1,6 @@
 # How Skyfall draws in a real browser
 
-17 December 2026 · macOS · [Run the demo](../README.md#draw-in-the-live-browser)
+17 December 2026 · macOS · [Run the demo](../README.md#draw-in-the-browser-demo)
 
 ## The experiment
 
@@ -42,7 +42,7 @@ sequenceDiagram
 
 **Capture.** [BrowserPage.swift](../Sources/Skyfall/BrowserPage.swift) owns a nonpersistent WebKit store and one visible window. It takes a [WebKit snapshot](https://developer.apple.com/documentation/webkit/wkwebview/takesnapshot%28with%3Acompletionhandler%3A%29) then waits 500 ms. Slow capture reduces the frame rate instead of growing a queue. A frame expires after two seconds. The active turn holds its reference for validation. No movie or screenshot archive is recorded. Normal site traffic and provider retention policies still apply.
 
-**Voice.** [LiveBrowser.swift](../Sources/Skyfall/LiveBrowser.swift) binds the page revision and URL at speech start. The Realtime session transcribes with action tools off. Both a commit and a final transcript are required. Text enters the same executor. New requests are ignored during an active request except for a spoken stop. Browser replies are displayed. The ordinary Realtime conversation and business routines remain separate.
+**Voice.** [LiveBrowser.swift](../Sources/Skyfall/LiveBrowser.swift) binds the page revision and URL at speech start. The Realtime session transcribes with action tools off. Both a commit and a final transcript are required. Text enters the same executor. New requests are ignored during an active request except for a spoken stop. Opening the demo from the Realtime menu keeps an already listening microphone on. Skyfall clears the previous turn and waits for the server to acknowledge an audio buffer reset before accepting more speech. A command spoken during page load can run once when the page is ready. A newer utterance, mute or stop discards the queued command. Browser replies appear in the same panel as the request and elapsed time. The ordinary Realtime conversation and business routines remain separate.
 
 **Action.** [BrowserPlan.swift](../Sources/Skyfall/BrowserPlan.swift) checks the reply schema and the user's intent. It accepts at most 64 shapes on a 640 × 360 design surface. Swift passes the data as arguments to fixed WebKit code in an isolated content world. Neither model scripts nor arbitrary keyboard commands are accepted. Drawing compares the actual canvas pixels again inside the paste operation, so a font or animation elsewhere in the editor can change safely. Article links require matching visible text, rectangle and destination, followed by a fresh hit test. Questions recheck the canvas or reading viewport. A changed page, different target pixels, manual interaction or timeout can reject a request. This conservative check can also reject harmless changes. The external editor's DOM and paste behavior are integration dependencies.
 

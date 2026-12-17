@@ -62,6 +62,7 @@ import Foundation
     var reviewReply: ((String) -> Void)?
     private var answeringReview = false
     private var pendingClears = 0
+    private var switchingInput = false
     var reviewInputCleared: Bool { pendingClears == 0 }
     func beginReview() {
         reporting(true)
@@ -267,6 +268,20 @@ import Foundation
         }
     }
 
+    func switchToTranscription() {
+        // A partial captured before switching modes must never authorize a browser action.
+        inputID = nil
+        finalWords = nil
+        committed = false
+        handleLocal = nil
+        switchingInput = true
+        pendingClears += 1
+        phase = .connecting
+        deadline(10)
+        send(["type": "input_audio_buffer.clear"])
+        if configured { send(configuration) }
+    }
+
     private func startInput(local: Bool) async throws {
         do {
             try await audio.start { [weak self] data in
@@ -277,7 +292,7 @@ import Foundation
                 }
                 // Capture starts asynchronously. A successful request to start is
                 // not evidence of a working microphone.
-                if phase == .connecting { phase = local ? .testing : .listening }
+                if phase == .connecting && !switchingInput { phase = local ? .testing : .listening }
                 let peak = VoiceLevel.peak(data)
                 strongest = max(strongest, peak)
                 intervalPeak = max(intervalPeak, peak)
@@ -287,7 +302,7 @@ import Foundation
                     intervalPeak = 0
                     if phase != .speaking { level = micLevel }
                 }
-                if !local && !localSpeech && !audio.suppressMicrophone {
+                if !local && !localSpeech && !switchingInput && !audio.suppressMicrophone {
                     if phase == .speaking && playedItem == nil && responseID == nil {
                         phase = .listening
                     }
@@ -510,8 +525,15 @@ import Foundation
         case "session.created": send(configuration)
         case "input_audio_buffer.cleared":
             if pendingClears > 0 { pendingClears -= 1 }
+            if pendingClears == 0 && switchingInput {
+                switchingInput = false
+                watchdog?.cancel()
+                phase = .listening
+            }
         case "input_audio_buffer.speech_started":
-            guard !textOnly, let id, started.insert(id).inserted, !localSpeech else { return }
+            guard !textOnly, let id, started.insert(id).inserted, !switchingInput, !localSpeech else {
+                return
+            }
             if answeringReview, inputID != nil {
                 // Never let a second utterance replace a pending cancellation.
                 watchdog?.cancel()

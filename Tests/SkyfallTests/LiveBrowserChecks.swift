@@ -120,12 +120,24 @@ extension Checks {
 }
 
 extension Checks {
+    static func untilListening(_ stream: Realtime) async throws {
+        for _ in 0..<250 {
+            if stream.phase == .listening { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw Failure("Realtime microphone did not start")
+    }
     static func browserVoice() async throws {
         _ = NSApplication.shared
         guard let key = Realtime.parseKey(try String(contentsOfFile: ".env", encoding: .utf8)) else {
             throw Failure("No Realtime key in .env")
         }
         let controller = Controller()
+        let voice = GeneratedVoice()
+        let stream = Realtime(audio: voice)
+        controller.connect(stream)
+        stream.start(key: key)
+        try await untilListening(stream)
         controller.liveBrowser()
         guard let session = controller.browserSession else { throw Failure("Browser not created") }
         defer { controller.stop() }
@@ -141,8 +153,7 @@ extension Checks {
         guard let page = session.page as? BrowserPage, let before = page.latest else {
             throw Failure("No page")
         }
-        let voice = GeneratedVoice()
-        session.startVoice(Realtime(audio: voice), key: key)
+        try check(session.voice === stream)
         try await wait { voice.input != nil || session.voice == nil }
         guard voice.input != nil else { throw Failure(session.status) }
         let start = ContinuousClock.now
@@ -204,6 +215,7 @@ extension Checks {
         try check(session.voice == nil && session.status.contains("Start voice"))
         let voice = Realtime(audio: GeneratedVoice())
         session.startVoice(voice, key: nil)
+        try voice.receive(["type": "input_audio_buffer.cleared"])
         let event = "conversation.item.input_audio_transcription.completed"
         try voice.receive(["type": "input_audio_buffer.speech_started", "item_id": "1"])
         try voice.receive(["type": event, "item_id": "1", "transcript": "Draw an oval"])
@@ -212,6 +224,7 @@ extension Checks {
         try await until { !session.busy }
         try voice.receive(["type": event, "item_id": "1", "transcript": "Draw another oval"])
         try check(session.committed == 1 && !fixture.textOnly && page.effects == 1)
+        try check(session.lastDrawing == "Draw an oval" && session.lastRequest == "Draw an oval")
         try voice.receive(["type": "input_audio_buffer.speech_started", "item_id": "2"])
         page.latest = .init(png: Data([3]), revision: 1, url: BrowserPage.paint, time: .now)
         try voice.receive(["type": event, "item_id": "2", "transcript": "Draw another oval"])
@@ -231,16 +244,58 @@ extension Checks {
         }
         try check(session.page == nil && session.voice == nil && page.latest == nil)
         let state = Controller()
-        state.liveBrowser()
+        state.refreshPermissions(trusted: false)
+        try check(!state.showAccessHelp)
+        state.status = Desktop.accessRequired.message
+        try check(state.showAccessHelp)
+        let active = Realtime(audio: GeneratedVoice())
+        state.connect(active)
+        try active.receive(["type": "input_audio_buffer.speech_started", "item_id": "old"])
+        let testPlanner = Fixture()
+        testPlanner.response = fixture.response
+        state.liveBrowser(planner: testPlanner)
+        try check(state.browserSession?.voice === active)
         try check(state.browserSession != nil && state.live == nil && state.desktop == nil)
-        state.browserSession?.share(TestPage(), reading: false)
+        let waiting = TestPage()
+        waiting.latest = nil
+        state.browserSession?.share(waiting, reading: false)
+        try active.receive(["type": "input_audio_buffer.speech_started", "item_id": "preSwitch"])
+        try active.receive(["type": "input_audio_buffer.committed", "item_id": "preSwitch"])
+        try active.receive(["type": event, "item_id": "preSwitch", "transcript": "Draw a circle"])
+        try check(state.browserSession?.input == "")
+        try active.receive(["type": "input_audio_buffer.cleared"])
+        try active.receive(["type": "input_audio_buffer.speech_started", "item_id": "pending"])
+        try active.receive(["type": "input_audio_buffer.committed", "item_id": "pending"])
+        try active.receive(["type": event, "item_id": "pending", "transcript": "Draw an oval"])
+        try check(state.browserSession?.input == "Draw an oval")
+        waiting.latest = .init(png: Data([4]), revision: 1, url: BrowserPage.paint, time: .now)
         try await until { state.browserSession?.ready == true }
+        try await until { waiting.effects == 1 }
+        try check(testPlanner.calls == 1)
         state.emergencyStop()
         try check(state.browserSession?.ready == true)
         state.hide()
         try check(state.browserSession?.ready == true)
         state.stop()
         try check(state.browserSession == nil)
+        let slow = TestPage()
+        slow.latest = nil
+        let demo = LiveBrowser(planner: testPlanner)
+        let speech = Realtime(audio: GeneratedVoice())
+        demo.share(slow, reading: false)
+        demo.startVoice(speech, key: nil)
+        try speech.receive(["type": "input_audio_buffer.cleared"])
+        try speech.receive(["type": "input_audio_buffer.speech_started", "item_id": "drawing"])
+        try speech.receive(["type": "input_audio_buffer.committed", "item_id": "drawing"])
+        try speech.receive(["type": event, "item_id": "drawing", "transcript": "Draw an oval"])
+        try speech.receive(["type": "input_audio_buffer.speech_started", "item_id": "stop"])
+        slow.latest = .init(png: Data([4]), revision: 0, url: BrowserPage.paint, time: .now)
+        try await until { demo.ready }
+        try speech.receive(["type": "input_audio_buffer.committed", "item_id": "stop"])
+        try speech.receive(["type": event, "item_id": "stop", "transcript": "Stop."])
+        try check(demo.voice == nil && demo.committed == 0 && testPlanner.calls == 1)
+        slow.failed?("Site unavailable")
+        try check(demo.page == nil && demo.notice == "Site unavailable")
     }
 }
 

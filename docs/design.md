@@ -6,7 +6,7 @@
 
 Speak or type a request without leaving the app you are using. Common commands start locally. For a request like “find the button that shows the inspector”, Skyfall can see the active app, identify a target and offer the click. The person can stop at any point. The first release optimizes time to useful action and confidence about where the action lands.
 
-**17 December update.** [Live browser](live-browser.md) adds continuous local observation for one explicitly shared WebKit window. It confines browser actions to JS Paint and Wikipedia. Desktop visual review and Chrome pairing stay separate. This mode lets us measure speech, inference, drawing and verification without a Mac Accessibility grant.
+**17 December update.** [Browser demos](live-browser.md) adds continuous local observation for one explicitly shared WebKit window. It confines browser actions to JS Paint and Wikipedia. Desktop visual review and Chrome pairing stay separate. This mode lets us measure speech, inference, drawing and verification without a Mac Accessibility grant.
 
 ## Evidence and tradeoffs
 

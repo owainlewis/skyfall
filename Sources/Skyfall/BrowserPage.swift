@@ -109,7 +109,7 @@ import WebKit
         window.delegate = self
         web.navigationDelegate = self
         window.contentView = web
-        window.title = "Skyfall · " + (origin.host ?? "") + " · Live browser"
+        window.title = "Skyfall · " + (origin.host ?? "") + " · Browser demo"
         window.center()
         if let screen = window.screen?.visibleFrame {
             window.setFrameTopLeftPoint(NSPoint(x: screen.minX + 12, y: screen.maxY - 45))
@@ -118,7 +118,7 @@ import WebKit
 
     func show() { window.makeKeyAndOrderFront(nil) }
     func open() {
-        window.makeKeyAndOrderFront(nil)
+        window.orderFront(nil)
         web.load(URLRequest(url: origin))
         sampler = Task { [weak self] in
             while !Task.isCancelled {

@@ -14,6 +14,9 @@ final class Controller: ObservableObject {
     @Published var listening = false
     @Published var shortcutWarning = ""
     @Published private(set) var needsAccessibility = false
+    var showAccessHelp: Bool {
+        needsAccessibility && status.contains(Desktop.accessRequired.message)
+    }
     func refreshPermissions(trusted: Bool = AXIsProcessTrusted()) {
         if needsAccessibility == trusted { needsAccessibility = !trusted }
     }
@@ -228,10 +231,16 @@ final class Controller: ObservableObject {
         }
     }
 
-    func liveBrowser() {
+    func liveBrowser(planner: Planner? = nil) {
+        // Only transfer an already-listening microphone. Never unmute on a mode change.
+        let active = live.flatMap { !$0.textOnly && $0.phase == .listening && !busy ? $0 : nil }
+        if active != nil { live = nil }
         stop()
         input = ""
-        browserSession = LiveBrowser()
+        let browser = LiveBrowser(planner: planner)
+        browser.onReady = { [weak self] in self?.showPanel() }
+        browserSession = browser
+        if let active { browser.startVoice(active, key: nil) }
     }
 
     func pairDesktop() {

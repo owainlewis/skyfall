@@ -7,6 +7,13 @@ import SwiftUI
     @Published private(set) var ready = false
     @Published private(set) var busy = false
     @Published var input = ""
+    var onReady: () -> Void = {}
+    @Published private(set) var lastRequest = ""
+    @Published private(set) var lastDrawing = ""
+    @Published private(set) var notice = ""
+    @Published private(set) var started = Date()
+    private var waitingForSite = false
+    private var queuedSpeech: String?
     private let planner: Planner
     private var work: Task<Void, Never>?
     private var deadline: Task<Void, Never>?
@@ -31,30 +38,37 @@ import SwiftUI
 
     func share(_ tab: BrowserSurface, reading: Bool) {
         guard page == nil else { return }
+        notice = ""
         status = "Loading…"
         paint = !reading
         page = tab
         tab.closed = { [weak self] in self?.stop() }
         tab.failed = { [weak self] message in
             self?.stop()
-            self?.status = message
+            self?.notice = message
         }
         tab.open()
         work = Task { [weak self] in
             for _ in 0..<200 {
                 guard self?.page === tab, !Task.isCancelled else { return }
                 if tab.latest != nil {
-                    self?.ready = true
-                    self?.status =
+                    guard let self else { return }
+                    ready = true
+                    status =
                         reading
                         ? "Ask about the page or open a visible article." : "Try “Draw a dog in the browser”."
+                    onReady()
+                    if let queuedSpeech, voice != nil {
+                        self.queuedSpeech = nil
+                        self.submit(queuedSpeech)
+                    }
                     return
                 }
                 try? await Task.sleep(for: .milliseconds(100))
             }
             guard self?.page === tab, !Task.isCancelled else { return }
             self?.stop()
-            self?.status = "Browser didn’t load. Check the site and retry."
+            self?.notice = "Browser didn’t load. Check the site and retry."
         }
     }
 
@@ -69,6 +83,7 @@ import SwiftUI
     func cancel() {
         generation = UUID()
         speechID = nil
+        queuedSpeech = nil
         work?.cancel()
         work = nil
         deadline?.cancel()
@@ -88,17 +103,27 @@ import SwiftUI
         ready = false
         input = ""
         lastAnswer = nil
+        lastDrawing = ""
+        lastRequest = ""
+        notice = ""
         status = "Sharing ended."
     }
 
     func mute() {
         speechID = nil
+        if queuedSpeech != nil {
+            input = ""
+            queuedSpeech = nil
+        }
         voice?.stop()
         voice = nil
     }
 
     func halt() {
-        guard ready else { return }
+        guard ready else {
+            stop()
+            return
+        }
         cancel()
         mute()
         status =
@@ -124,17 +149,24 @@ import SwiftUI
     }
 
     func startVoice(_ session: Realtime, key: String?) {
-        guard ready, voice == nil else { return }
+        guard voice == nil, ready || key == nil else { return }
         optedIntoVoice = true
         voice = session
         session.onFailure = { [weak self, weak session] message in
             guard let self, let session, self.voice === session else { return }
-            self.cancel()
+            if self.busy { self.cancel() }
             self.mute()
-            self.status = message
+            self.notice = message
         }
         session.onSpeech = { [weak self] in
             guard let self else { return }
+            // A newer utterance might be Stop. Never dispatch an older queued request over it.
+            if self.queuedSpeech != nil {
+                self.queuedSpeech = nil
+                self.input = ""
+                self.status = "Listening…"
+            }
+            self.waitingForSite = self.page != nil && !self.ready
             let frame = self.page?.latest
             self.spokenRevision = frame?.revision
             self.spokenURL = frame?.url
@@ -150,7 +182,20 @@ import SwiftUI
                 text.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)))
             {
                 self.halt()
-            } else if !self.spokenWhileBusy {
+            } else if self.spokenWhileBusy {
+                self.notice = "I missed that while working. Repeat it when ready."
+            } else if self.waitingForSite {
+                guard Commands.safe(text), self.queuedSpeech == nil else { return }
+                if self.ready {
+                    self.submit(text)
+                } else {
+                    self.queuedSpeech = text
+                    self.input = text
+                    self.status = "Opening the demo for “" + text + "”…"
+                }
+            } else if self.page == nil {
+                self.notice = "Choose a demo before speaking."
+            } else {
                 guard let target = self.page?.latest, self.spokenRevision == target.revision,
                     self.spokenURL == target.url
                 else {
@@ -160,11 +205,15 @@ import SwiftUI
                 self.submit(text)
             }
         }
-        if let key { session.start(key: key) }
+        if let key { session.start(key: key) } else { session.switchToTranscription() }
     }
 
     func submit(_ words: String) {
-        guard ready, !busy, Commands.safe(words), let page else { return }
+        guard ready, !busy, let page else { return }
+        guard Commands.safe(words) else {
+            notice = "Use one short request on a single line."
+            return
+        }
         guard let target = page.latest else {
             status = "Waiting for a fresh view. Try again in a moment."
             return
@@ -176,7 +225,10 @@ import SwiftUI
         speechID = nil
         generation = UUID()
         let id = generation
-        status = "Working on “" + words + "”"
+        lastRequest = words
+        started = Date()
+        notice = ""
+        status = "Planning…"
         deadline = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(60)) } catch { return }
             guard self?.generation == id else { return }
@@ -201,12 +253,14 @@ import SwiftUI
                     let raw = try await planner.plan(request)
                     guard generation == id, !Task.isCancelled else { return }
                     let plan = try BrowserPlan.decode(raw, for: words)
+                    if case .draw = plan { status = "Applying and checking the drawing…" }
                     let applying = ContinuousClock.now
                     planningTime = start.duration(to: applying)
                     result = try await page.apply(plan, to: target)
                     guard generation == id, !Task.isCancelled else { return }
                     if case .draw = plan {
                         drawings += 1
+                        lastDrawing = words
                         _ = try await page.fresh(after: .now)
                     }
                     guard generation == id, !Task.isCancelled else { return }
@@ -218,6 +272,7 @@ import SwiftUI
             } catch {
                 guard generation == id, !Task.isCancelled else { return }
                 status = error.localizedDescription
+                if input.isEmpty { input = words }
             }
             deadline?.cancel()
             busy = false
@@ -232,45 +287,85 @@ struct LiveBrowserShelf: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Live browser", systemImage: "globe").font(.headline)
+                Label(
+                    session.page == nil
+                        ? "Browser demos" : (session.paint ? "JS Paint demo" : "Wikipedia demo"),
+                    systemImage: "globe"
+                ).font(.headline)
                 Spacer()
                 if session.busy {
-                    ProgressView().controlSize(.small)
                     Button("Stop") { session.halt() }
                 } else if session.ready && session.paint {
                     Button("Save PNG") { Task { await session.save() } }
                 }
                 Button(session.page == nil ? "Back" : "End & close", action: close)
             }
-            Text(verbatim: session.status).lineLimit(5).fixedSize(horizontal: false, vertical: true)
             if session.page == nil {
-                Text(
-                    "Skyfall samples only this private browser. Each visual request sends your words and a current view to OpenAI via Codex. Closing discards the session."
-                ).font(.callout)
+                Text("These demos open in Skyfall. For Google Chrome, go back and choose Chrome.").font(
+                    .callout)
+                Text("Each request shares your words and the current demo view with OpenAI through Codex.")
+                    .font(.caption)
                 HStack {
                     Button("Share JS Paint") { session.open(reading: false) }.buttonStyle(.borderedProminent)
                     Button("Share Wikipedia") { session.open(reading: true) }
                 }
-            } else if session.ready {
-                TextField("Ask about this page…", text: $session.input)
-                    .focused($typing).onSubmit { session.submit(session.input) }
-                    .disabled(session.busy).onAppear { typing = true }
+            } else {
+                if session.busy {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text(session.status)
+                        Spacer()
+                        Text(session.started, style: .timer).monospacedDigit()
+                    }
+                    Text(verbatim: "“" + session.lastRequest + "”").lineLimit(2)
+                    if session.paint {
+                        Text("A drawing can take about 30 seconds. Keep the canvas still.").font(.caption)
+                    }
+                } else {
+                    if !session.lastRequest.isEmpty && !session.status.contains(session.lastRequest) {
+                        Text(verbatim: "“" + session.lastRequest + "”").lineLimit(2).foregroundStyle(
+                            .secondary)
+                    }
+                    Text(verbatim: session.status).lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                }
+                if session.ready && !session.busy {
+                    TextField("Type a request and press Return", text: $session.input)
+                        .focused($typing).onSubmit { session.submit(session.input) }
+                        .onAppear { typing = true }
+                }
+            }
+            if !session.lastDrawing.isEmpty && session.lastDrawing != session.lastRequest {
+                Label("Last drawing · " + session.lastDrawing, systemImage: "checkmark.circle")
+                    .font(.caption).lineLimit(2)
+            }
+            if !session.notice.isEmpty {
+                Text(verbatim: session.notice).font(.caption).foregroundStyle(.orange)
+            }
+            if session.ready || session.voice != nil {
                 HStack {
-                    if session.voice != nil || Realtime.key() != nil {
-                        Button(session.voice == nil ? "Start voice" : "Mute") { session.toggleVoice() }
-                        if let voice = session.voice {
-                            DesktopVoiceStatus(voice: voice)
-                        } else {
-                            Text("Voice streams to OpenAI when on.").font(.caption)
-                        }
+                    if let voice = session.voice {
+                        Button("Mute") { session.toggleVoice() }
+                        DesktopVoiceStatus(voice: voice)
+                    } else if Realtime.key() != nil {
+                        Button("Start voice") { session.toggleVoice() }
+                        Text("Mic off · Audio goes to OpenAI when on.").font(.caption)
+                    } else {
+                        Text("Voice needs an OpenAI key. Use text here.").font(.caption)
                     }
                     Spacer()
-                    Button("Show browser") { session.page?.show() }
+                    if session.ready {
+                        Button {
+                            session.page?.show()
+                        } label: {
+                            Image(systemName: "macwindow")
+                        }
+                        .help("Show demo window").accessibilityLabel("Show demo window")
+                    }
                 }
-                Label("Browser views shared on request · Closing discards edits", systemImage: "eye").font(
-                    .caption)
-            } else {
-                ProgressView().controlSize(.small)
+            }
+            if session.page != nil {
+                Text("Demo view shared on request · Closing discards edits").font(.caption).foregroundStyle(
+                    .secondary)
             }
         }
     }

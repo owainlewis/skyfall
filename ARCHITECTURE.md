@@ -13,7 +13,9 @@ Skyfall is a voice agent with a native macOS control panel. Realtime can propose
 
 Skyfall ships no model weights, installs no inference server and offers no third-party endpoint. The Apple speech recognizer is the only on-device inference. If its language assets are missing, typed commands still work.
 
-## Live browser
+## Browser demos
+
+The two demos are site-specific integrations. They cannot control an existing Chrome tab. The separate **Chrome** button uses the paired Codex desktop channel for a new tab.
 
 [LiveBrowser](Sources/Skyfall/LiveBrowser.swift) owns a separate, explicitly shared WebKit session. Committed Realtime transcripts and typed requests enter the same function. Realtime runs with tools disabled. [BrowserPage](Sources/Skyfall/BrowserPage.swift) samples the visible page continuously into one replaceable frame. During a turn the selected frame remains pinned for validation. A visual request sends one image to Terra. [BrowserPlan](Sources/Skyfall/BrowserPlan.swift) accepts an answer, a visible article link or a bounded list of drawing shapes. The host validates intent, rechecks the page and performs one effect. A native Stop cancels outstanding work and mutes while keeping the drawing available. Closing releases the browser and image.
 

@@ -18,7 +18,7 @@ Skyfall is an independent, open-source alternative to [OpenAI Skydive](https://o
 | Visit a site or search | Your default browser | Website name or search terms go to the site through your browser |
 | Ask a question or interpret unfamiliar phrasing | GPT-6.1 Terra through Codex | The request after you choose **Ask Terra**, or automatically with **Terra AI** enabled, including the app name and recent context in chat |
 | Find and click a control or ask about a window | GPT-6.1 Terra through Codex | Your request, one approved window image and any relevant chat or step context |
-| Draw or read a page in **Live browser** | An isolated WebKit window and Codex Terra | The site sees normal web traffic. Visual turns send your words and the latest view of this window to OpenAI. Voice also streams audio to OpenAI. |
+| Draw or read a page in **Browser demos** | An isolated WebKit window and Codex Terra | The site sees normal web traffic. Visual turns send your words and the latest view of this window to OpenAI. Voice also streams audio to OpenAI. |
 
 The screen planner is optional. Try your first command without a Codex account, an API key or a separate model download.
 
@@ -121,12 +121,14 @@ The panel links to one piece to finish, the top assigned commitment and yesterda
 
 Skyfall reads the heading, numbered **Priorities** and EU dashboard link in `context/business.md` and the **Every morning** section of `.agents/skills/daily-plan/SKILL.md`. This first workflow supports specific rules for content, YouTube, Linear blockers and the opt-in funnel. It does not execute arbitrary Markdown or write a weekly plan. To add trigger phrases or limit the reads, copy [the optional workflow](docs/morning.md) to `workflows/morning.md` in your operations repo. Keep the headings, use one phrase per bullet and number the selected steps from 1. Changes apply on the next run. See [the exact rules](ARCHITECTURE.md#operations-briefing).
 
-## Draw in the live browser
+## Draw in the browser demo
+
+**Browser demos** opens JS Paint or Wikipedia in a temporary WebKit window. Skyfall uses specific controls for these two sites. It cannot operate your everyday browser through this window. For a real Google Chrome tab, choose **Chrome** and pair with Codex as described below.
 
 Use a signed-in Codex CLI with [Terra access](#codex-terra). Text works without a Realtime key. For voice, [configure Realtime](#gpt-realtime) and allow microphone access. This route needs neither macOS Accessibility nor Screen Recording.
 
-1. Choose **Live browser** in the idle panel or the Realtime menu. Select **Share JS Paint**. This opens the real [JS Paint](https://jspaint.app/) site in a separate, temporary WebKit window.
-2. Choose **Start voice** and say **“Draw a dog in the browser.”** Or type it into **Ask about this page** and press Return. Keep the editor untouched until the result appears. Allow about half a minute for a detailed drawing.
+1. Choose **Browser demos** in the idle panel or the Realtime menu. Select **Share JS Paint**. This opens the real [JS Paint](https://jspaint.app/) site in a separate, temporary WebKit window.
+2. If the mic is off, choose **Start voice**. An already listening Realtime session stays on when you enter the demo. Say **“Draw a dog in the browser.”** Or type it into **Type a request and press Return** and press Return. Keep the editor untouched until the result appears. Allow about half a minute for a detailed drawing.
 3. Ask **“What animal can you see?”** or **“Add a small red heart in the upper right.”** Each request uses the current picture. Wait for each result before starting the next. Replies appear in the panel.
 4. Choose **Save PNG** before **End & close**. Say **“Stop”** or press Control Option Escape to cancel work and mute without losing the canvas. If interrupted during a paste, click outside the selection to commit it or use Edit → Undo before saving.
 
@@ -138,7 +140,7 @@ Sharing starts local sampling in memory. A visual turn sends one current browser
 
 Use this when you want the [desktop Computer Use tool](https://learn.chatgpt.com/docs/computer-use) to work inside Chrome. It requires a running Codex desktop chat with Chrome access and permission to run the local Skyfall helper. There’s one setup message per session.
 
-1. Open Skyfall. If you’re already chatting, choose **Mute** or **End chat**. Choose **…** beside Live browser, then **Chrome with Codex**.
+1. Open Skyfall. If you’re already chatting, choose **Mute** or **End chat**. Choose **Chrome** in the main panel.
 2. Click **Copy setup message**. Paste it into a new Codex desktop chat and send. Keep that chat running. The message contains a short-lived pairing key. Keep it private.
 3. Wait for **Ready** in Skyfall. Type **Go to google.com** and press Return. Wait for the result. Try **Type swift programming into the search box**, **Search for swift programming**, **Scroll down**, then **Close this tab**.
 4. With an OpenAI key, **Start voice** streams microphone audio to Realtime for transcription. Wait between requests. The desktop chat interprets the final words and reports results in the panel. There are no spoken replies in this mode.
@@ -177,7 +179,7 @@ Skyfall stays visible beneath the menu bar. Drag its background if it covers wha
 2. Wait for **Listening**. Say **“Go to YouTube”**, then wait for the same cue and say **“Search for Claude videos”**.
 3. Click **Mute**. Listening continues between commands until muted. Hide also mutes. Confirm ordinary text insertion, Enter, tab closure and reviewed actions.
 
-While muted, type a command and press Return. Opening an app or visiting a website works without Accessibility. For scrolling and tab controls, use **Open Settings** in the panel to allow Skyfall under Accessibility. **Show app** locates the exact copy to add. Reopen the app after granting access. Ad hoc builds can need fresh permission after replacement.
+While muted, type a command and press Return. Opening an app or visiting a website works without Accessibility. If scrolling or tab control reports a permission error, use **Open Settings** in the panel to allow Skyfall under Accessibility. **Show app** locates the exact copy to add. Reopen the app after granting access. Ad hoc builds can need fresh permission after replacement.
 
 | Shortcut | Action |
 | --- | --- |
